@@ -145,16 +145,35 @@ classdef (TestTags = {'OpenJPEGMex'}) OpenJPEGMexTest < NfxTest
             t.verifyEqual(nfx.JPEG2000.decode(packed.codestream), pixels);
         end
 
+        function explicitBackendOverridesInheritedC8(t)
+            pixels = makePixels(t.pixelCase.mono16);
+            image = makeImage(pixels).compress(Backend="mex");
+            base = fixtureFile();
+            file = nfx.File(header=base.header) + image;
+            path = fullfile(t.folder, 'source.ntf');
+            file.write(path);
+            injectIOFailure(t, 'imread', sprintf(['function x=imread(varargin)\n' ...
+                'error(''MATLAB:UndefinedFunction'',''Injected unavailable decoder.'');\nend\n']));
+            [copy, ok, s] = nfx.File.read(path, Backend="native", JPEG2000Backend="matlab");
+            t.assertTrue(ok, s.message);
+            [~, ok, s] = copy.readAll();
+            t.verifyFalse(ok); t.verifyEqual(s.code, 'MissingDependency');
+            t.verifyFalse(s.pixels_complete);
+            [loaded, ok, s] = copy.readAll(Backend="native");
+            t.assertTrue(ok, s.message);
+            t.verifyEqual(loaded.images.data, pixels);
+        end
+
         function collectionHonorsExplicitDecoder(t)
             source = fixtureCompressedCollection('', 'NPJE', 'uint16', 'MONO');
             paths = source.write(t.folder);
             injectIOFailure(t, 'imread', sprintf(['function x=imread(varargin)\n' ...
                 'error(''MATLAB:UndefinedFunction'',''Injected unavailable decoder.'');\nend\n']));
             [~, ok, status] = nfx.MIECollection.read(paths{end}, ...
-                JPEG2000Backend='matlab');
+                Backend='native', JPEG2000Backend='matlab');
             t.verifyFalse(ok); t.verifyEqual(status.code, 'MissingDependency');
             [copy, ok, status] = nfx.MIECollection.read(paths{end}, ...
-                JPEG2000Backend='mex');
+                Backend='matlab', JPEG2000Backend='mex');
             t.assertTrue(ok, status.message);
             t.verifyEqual(copy.blocks(1).image.data, source.blocks(1).image.data);
         end

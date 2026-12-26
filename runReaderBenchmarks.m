@@ -21,7 +21,7 @@ function [report, measurements] = runReaderBenchmarks(options)
         options.Corpus (1,1) string = ""
         options.FileIndex (1,1) double {mustBeInteger, mustBePositive} = 1
         options.Backends (1,:) string {mustBeNonempty, ...
-            mustBeMember(options.Backends, ["auto" "matlab" "mex"])} = "auto"
+            mustBeMember(options.Backends, ["auto" "matlab" "native" "mex"])} = "auto"
         options.Threads (1,:) double {mustBeNonempty, mustBeInteger, mustBePositive} = 4
         options.Samples (1,1) double {mustBeInteger, mustBePositive} = 5
     end
@@ -74,7 +74,11 @@ function job = makeJob(source, mode, backend, threads)
     job.backend = backend;
     job.threads = threads;
     job.loaded = false(size(source.hashes));
-    job.arguments = {'JPEG2000Backend', char(backend), 'JPEG2000Threads', threads};
+    job.arguments = {'Backend', char(backend), 'Threads', threads};
+    if backend == "mex"
+        job.arguments = {'Backend', 'matlab', ...
+            'JPEG2000Backend', 'mex', 'JPEG2000Threads', threads};
+    end
     if mode == "first"
         job.loaded(1) = true;
         job.arguments(end + (1:2)) = {'readSegment', 1};
@@ -110,17 +114,19 @@ function row = summarize(job, elapsed, first, cpu, peak, host)
     staged = 0;
     decoder = "metadata";
     wavelets = ismember(job.profiles, {'NPJE', 'EPJE'});
+    resolved = repmat("matlab", size(selected));
+    if job.backend == "native" || ...
+            (job.backend == "auto" && nfx.internal.hasNativeReader())
+        resolved(~wavelets) = "native";
+    end
+    if job.backend == "native" || job.backend == "mex" || ...
+            (job.backend == "auto" && nfx.internal.hasOpenJPEGMex())
+        resolved(wavelets) = "mex";
+    else
+        staged = sum(job.bytes(selected & wavelets));
+    end
     if any(selected)
-        decoder = "matlab";
-        if any(selected & wavelets)
-            if job.backend == "mex" || ...
-                    (job.backend == "auto" && nfx.internal.hasOpenJPEGMex())
-                decoder = "mex";
-                if any(selected & ~wavelets), decoder = "matlab+mex"; end
-            else
-                staged = sum(job.bytes(selected & wavelets));
-            end
-        end
+        decoder = strjoin(unique(resolved(selected), 'stable'), '+');
     end
     profiles = string(job.profiles);
     if any(selected), profiles = profiles(selected); end

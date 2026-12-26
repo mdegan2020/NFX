@@ -17,7 +17,11 @@ function checkReaderCorpus(manifest, folder, backend)
 end
 
 function checkOne(path, ref, folder, backend)
-    [file, ok, status] = nfx.File.read(path, JPEG2000Backend=backend);
+    args = {'Backend', backend};
+    if strcmp(backend, 'mex')
+        args = {'Backend', 'matlab', 'JPEG2000Backend', 'mex'};
+    end
+    [file, ok, status] = nfx.File.read(path, args{:});
     assert(ok, 'oracle:Metadata', '%s, %s', path, status.message);
     count = numel(ref.images);
     assert(~status.pixels_complete && ~any([file.images.pixelsLoaded]) && ...
@@ -46,7 +50,7 @@ function checkOne(path, ref, folder, backend)
     assert(isequal([selected.images.pixelsLoaded], (1:count) == count));
     checkImage(selected.images(count), ref.images(count));
     clear selected
-    [file, ok, status] = nfx.File.read(path, readAll=true, JPEG2000Backend=backend);
+    [file, ok, status] = nfx.File.read(path, args{:}, readAll=true);
     assert(ok && status.pixels_complete && numel(file.images) == count && ...
         all([file.images.pixelsLoaded]), 'oracle:Read', '%s, %s', path, status.message);
     for k = 1:count

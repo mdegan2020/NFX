@@ -1,0 +1,52 @@
+# Optional native image reader
+
+Add only `src` to the MATLAB path. MATLAB decoding is always available with
+`Backend="matlab"`. See [reader options](../READING.md#decoder-selection).
+The standalone C++17 library reads unsigned 8- and 16-bit NC blocks and
+returns column-major image data. The gateway owns MATLAB arrays. Header
+and TRE interpretation, validation and creation of NFX objects stay in MATLAB.
+
+## Windows MEX
+
+Use 64-bit MATLAB, Visual C++ 2022 with the x64 tools, the Windows SDK and
+CMake 3.21 or newer. From the repository root in MATLAB, run the following.
+
+```matlab
+mex -setup C++
+binary = buildNativeReader();
+results = runTests(NativeReader=true);
+```
+
+The build runs CTest before linking the MEX. It uses Visual Studio's
+CMake or a `cmake.exe` on PATH. Use `buildNativeReader(CMake=path)` for
+a specific executable. Build output stays under `artifacts/native` and
+the ignored binary is `src/+nfx/+internal/readerMex.mexw64`. Close any
+other MATLAB sessions using that binary before rebuilding. To return to
+source-only use, select `Backend="matlab"` or unload and remove the binary.
+The [OpenJPEG MEX](../prototypes/openjpeg/README.md#in-memory-mex-backend)
+has a separate build.
+
+## Standalone tests
+
+The core and tests do not require MATLAB. Use a fresh build folder when
+switching compilers. For MSVC on Windows, this script locates the
+AddressSanitizer runtime supplied by the optional Visual Studio component.
+
+```powershell
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Sanitize
+```
+
+Other C++17 toolchains can use CMake directly.
+
+```sh
+cmake -S native -B artifacts/native/check -DNFX_SANITIZE=ON
+cmake --build artifacts/native/check --config Release
+ctest --test-dir artifacts/native/check -C Release --output-on-failure
+```
+
+The library borrows nonoverlapping input and output storage for a synchronous
+call. Check the plan before allocation and discard the entire result on
+failure. The public MATLAB methods return the usual `ok` and `status`
+outputs. No MEX or host I/O is required by the portable Coder probes.

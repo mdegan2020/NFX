@@ -55,6 +55,10 @@ file.write('example.ntf');
 
 ## Reading
 
+The default installation needs only the MATLAB source for reading.
+For the optional C++ reader, see [native build and tests](native/README.md)
+and [backend selection](READING.md#decoder-selection).
+
 ```matlab
 [file, ok, status] = nfx.File.read('example.ntf');
 if ok

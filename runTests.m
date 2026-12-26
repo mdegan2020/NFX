@@ -13,12 +13,14 @@ function results = runTests(options)
     %   OpenJPEGMex=true includes tests for a built in-memory MEX backend.
     %   Supply both options to include cross-backend interoperability tests.
     %   Corpus=MANIFEST enables local reference files with independent hashes.
+    %   NativeReader=true includes standalone C++ reader MEX tests.
     %
     %   See also runtests, matlab.unittest.TestRunner
     arguments
         options.Coverage (1,1) logical = false
         options.OpenJPEG {mustBeTextScalar} = getenv('NFX_OPENJPEG')
         options.OpenJPEGMex (1,1) logical = false
+        options.NativeReader (1,1) logical = false
         options.LargeData (1,1) logical = false
         options.Corpus {mustBeTextScalar} = ''
     end
@@ -48,6 +50,9 @@ function results = runTests(options)
     end
     if ~options.OpenJPEGMex
         suite = suite.selectIf(~matlab.unittest.selectors.HasTag('OpenJPEGMex'));
+    end
+    if ~options.NativeReader
+        suite = suite.selectIf(~matlab.unittest.selectors.HasTag('NativeReader'));
     end
     if options.Coverage
         output = fullfile(root, 'coverage', 'nfx');

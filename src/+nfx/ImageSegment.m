@@ -1725,8 +1725,8 @@ classdef ImageSegment
             %   ... = READ(...,MaxPixels=N,MaxBytes=M) overrides the stored
             %   sample and encoded-payload limits for this read operation.
             %   MemoryWarningBytes overrides the retained advisory threshold.
-            %   JPEG2000Backend (auto/mex/matlab) and JPEG2000Threads override
-            %   the stored codec choices. Auto uses MEX when installed.
+            %   Backend (auto/native/matlab) and Threads override stored
+            %   choices. JPEG2000Backend and JPEG2000Threads apply to C8.
             %
             %   See also nfx.File.readSegment, pixelsLoaded
             arguments
@@ -1734,17 +1734,22 @@ classdef ImageSegment
                 options.MaxPixels = obj.source.maxPixels
                 options.MaxBytes = obj.source.maxBytes
                 options.MemoryWarningBytes = obj.source.memoryWarningBytes
-                options.JPEG2000Backend = obj.source.jpeg2000Backend
-                options.JPEG2000Threads = obj.source.jpeg2000Threads
+                options.Backend
+                options.Threads
+                options.JPEG2000Backend
+                options.JPEG2000Threads
             end
             status = nfx.internal.readStatus(); ok = false;
+            status.pixels_complete = obj.pixelsLoaded;
+            [decoder, validDecoder] = nfx.internal.readerOptions( ...
+                options, nfx.internal.sourceDecoder(obj.source));
             if ~nfx.internal.validReadLimit(options.MaxPixels) || ...
                     ~nfx.internal.validReadLimit(options.MaxBytes) || ...
                     ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes) || ...
-                    ~nfx.internal.validJPEG2000Options(options.JPEG2000Backend, options.JPEG2000Threads)
+                    ~validDecoder
                 status.code = 'InvalidInput';
                 status.message = ['Read limits must be positive finite double integers; ' ...
-                    'MemoryWarningBytes must be nonnegative (Inf allowed); check JPEG2000 options.']; return
+                    'MemoryWarningBytes must be nonnegative (Inf allowed). Check decoder options.']; return
             end
             if isempty(obj.source.path)
                 coverage = unknownTREReport(obj.store.records);
@@ -1756,6 +1761,7 @@ classdef ImageSegment
             end
             source = obj.source;
             [~, samples, ok, status] = nfx.internal.imageShape(source.entry);
+            status.pixels_complete = false;
             if ~ok, return; end
             if samples > options.MaxPixels
                 ok = false; status.code = 'ResourceLimit';
@@ -1764,26 +1770,30 @@ classdef ImageSegment
                 status.path = source.path; status.index = source.index; return
             end
             if source.entry.location.dataLength <= options.MaxBytes
+                if strcmp(source.entry.layout.ic, 'NC') && ...
+                        strcmp(decoder.backend, 'native') && ~nfx.internal.hasNativeReader()
+                    ok = false; status.code = 'MissingDependency';
+                    status.path = source.path; status.index = source.index;
+                    status.message = 'Run buildNativeReader or select Backend="matlab".';
+                    return
+                end
                 [retained, workspace] = nfx.internal.imageReadMemory(obj, 1);
                 nfx.internal.warnMemory(retained + workspace, options.MemoryWarningBytes);
             end
             [bytes, ok, status] = nfx.internal.loadImageSource(source, options.MaxBytes);
-            if ~ok, return; end
+            if ~ok, status.pixels_complete = false; return; end
             entry = source.entry; entry.location.dataOffset = 0;
             snapshot = nfx.JPEG2000.empty(1, 0);
             if strcmp(entry.layout.ic, 'C8')
                 [snapshot, decodedPixels, ok, status] = nfx.JPEG2000.restoreRead( ...
                     bytes, entry, obj.tre_records, options.MaxPixels, ...
-                    options.JPEG2000Backend, options.JPEG2000Threads);
-            elseif entry.layout.nbpp == 8
-                [decodedPixels, ok, status] = nfx.internal.readPixels( ...
-                    bytes, entry, options.MaxPixels, zeros(0, 0, 'uint8'));
+                    decoder.jpeg2000Backend, decoder.jpeg2000Threads);
             else
-                [decodedPixels, ok, status] = nfx.internal.readPixels( ...
-                    bytes, entry, options.MaxPixels, zeros(0, 0, 'uint16'));
+                [decodedPixels, ok, status] = nfx.internal.readNC( ...
+                    bytes, entry, source.frames, options.MaxPixels, decoder);
             end
             status.path = source.path; status.index = source.index;
-            status.scope = 'image';
+            status.scope = 'image'; status.pixels_complete = false;
             if ~isnan(status.offset)
                 status.offset = status.offset + source.entry.location.dataOffset;
             end
@@ -1813,7 +1823,7 @@ classdef ImageSegment
                 status.code = 'MalformedFile';
                 status.message = report.issues(1).message; return
             end
-            obj = candidate;
+            obj = candidate; status.pixels_complete = true;
         end
         function disp(obj)
             %DISP - Display image summaries without triggering pixel reads

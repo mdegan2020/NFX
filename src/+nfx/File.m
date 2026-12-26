@@ -46,8 +46,6 @@ classdef File
         readMaxPixels = flintmax
         readMaxBytes = flintmax
         readMemoryWarningBytes = 4 * 2^30
-        readJPEG2000Backend = 'auto'
-        readJPEG2000Threads = 4
     end
     methods (Static)
         function [file, ok, status] = read(filename, options)
@@ -62,10 +60,11 @@ classdef File
             %   ... = nfx.File.read(...,readAll=true) also retains all pixels.
             %   ... = nfx.File.read(...,readSegment=[1 2]) retains only those
             %   image segments. Specify at most one of these selections.
-            %   JPEG2000Backend="auto" uses MEX when installed, otherwise
-            %   MATLAB. Select "mex" or "matlab" explicitly to force one.
-            %   JPEG2000Threads=4 controls MEX threads. Both choices carry
-            %   forward to deferred segment reads and temporary DATA reads.
+            %   Backend="auto" prefers an available native reader. Choose
+            %   "native" to require it or "matlab" for a source-only read.
+            %   Threads=4 controls native decoding. JPEG2000Backend and
+            %   JPEG2000Threads override these settings for C8 images.
+            %   Settings carry forward to deferred and temporary DATA reads.
             %
             %   ... = nfx.File.read(...,MaxBytes=N,MaxPixels=M) bounds bytes
             %   read and retained samples. Both default to FLINTMAX; finite
@@ -85,15 +84,14 @@ classdef File
                 options.MaxBytes = flintmax
                 options.MaxPixels = flintmax
                 options.MemoryWarningBytes = 4 * 2^30
-                options.JPEG2000Backend = 'auto'
-                options.JPEG2000Threads = 4
+                options.Backend
+                options.Threads
+                options.JPEG2000Backend
+                options.JPEG2000Threads
                 options.readAll = false
                 options.readSegment = []
             end
-            [file, ok, status] = nfx.internal.readFile( ...
-                filename, options.MaxBytes, options.MaxPixels, ...
-                options.readAll, options.readSegment, options.MemoryWarningBytes, ...
-                options.JPEG2000Backend, options.JPEG2000Threads);
+            [file, ok, status] = nfx.internal.readFile(filename, options);
         end
     end
     methods (Static, Access = {?nfx.internal.FileReader, ?nfx.internal.CollectionReader})
@@ -107,11 +105,10 @@ classdef File
         end
     end
     methods (Access = ?nfx.internal.FileReader)
-        function obj = readLimits(obj, maxPixels, maxBytes, memoryWarningBytes, backend, threads)
+        function obj = readLimits(obj, maxPixels, maxBytes, memoryWarningBytes)
             %readLimits - Retain caller budgets for later explicit reads
             obj.readMaxPixels = maxPixels; obj.readMaxBytes = maxBytes;
             obj.readMemoryWarningBytes = memoryWarningBytes;
-            obj.readJPEG2000Backend = char(backend); obj.readJPEG2000Threads = threads;
         end
     end
     methods
@@ -675,7 +672,8 @@ classdef File
             %   [OBJ, OK, STATUS] also returns diagnostics on failure.
             %   ... = readAll(...,MaxPixels=N,MaxBytes=M) bounds this read.
             %   MemoryWarningBytes overrides the retained advisory threshold.
-            %   JPEG2000Backend and JPEG2000Threads override stored choices.
+            %   Backend and Threads override stored choices. Use
+            %   JPEG2000Backend and JPEG2000Threads for C8 overrides.
             %
             %   See also readSegment, nfx.ImageSegment.read
             arguments
@@ -683,14 +681,13 @@ classdef File
                 options.MaxPixels = obj.readMaxPixels
                 options.MaxBytes = obj.readMaxBytes
                 options.MemoryWarningBytes = obj.readMemoryWarningBytes
-                options.JPEG2000Backend = obj.readJPEG2000Backend
-                options.JPEG2000Threads = obj.readJPEG2000Threads
+                options.Backend
+                options.Threads
+                options.JPEG2000Backend
+                options.JPEG2000Threads
             end
-            [obj, ok, status] = obj.readSegment(1:numel(obj.imageValues), ...
-                MaxPixels=options.MaxPixels, MaxBytes=options.MaxBytes, ...
-                MemoryWarningBytes=options.MemoryWarningBytes, ...
-                JPEG2000Backend=options.JPEG2000Backend, ...
-                JPEG2000Threads=options.JPEG2000Threads);
+            args = namedargs2cell(options);
+            [obj, ok, status] = obj.readSegment(1:numel(obj.imageValues), args{:});
         end
         function [obj, ok, status] = readSegment(obj, indices, options)
             %readSegment - Retain pixels for selected image segment indices
@@ -700,7 +697,8 @@ classdef File
             %   MaxPixels bounds the total retained samples after loading;
             %   MaxBytes bounds the newly read encoded image payloads.
             %   MemoryWarningBytes overrides the retained advisory threshold.
-            %   JPEG2000Backend and JPEG2000Threads override stored choices.
+            %   Backend and Threads override stored choices. Use
+            %   JPEG2000Backend and JPEG2000Threads for C8 overrides.
             %
             %   See also readAll, nfx.ImageSegment.read
             arguments
@@ -709,19 +707,23 @@ classdef File
                 options.MaxPixels = obj.readMaxPixels
                 options.MaxBytes = obj.readMaxBytes
                 options.MemoryWarningBytes = obj.readMemoryWarningBytes
-                options.JPEG2000Backend = obj.readJPEG2000Backend
-                options.JPEG2000Threads = obj.readJPEG2000Threads
+                options.Backend
+                options.Threads
+                options.JPEG2000Backend
+                options.JPEG2000Threads
             end
             status = nfx.internal.readStatus(); ok = false;
+            status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
+            [~, validDecoder] = nfx.internal.readerOptions(options);
             if ~nfx.internal.validImageSelection(indices) || ...
                     any(indices > numel(obj.imageValues)) || ...
                     ~nfx.internal.validReadLimit(options.MaxPixels) || ...
                     ~nfx.internal.validReadLimit(options.MaxBytes) || ...
                     ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes) || ...
-                    ~nfx.internal.validJPEG2000Options(options.JPEG2000Backend, options.JPEG2000Threads)
+                    ~validDecoder
                 status.code = 'InvalidInput';
                 status.message = ['Supply existing distinct image indices, positive read limits, ' ...
-                    'nonnegative MemoryWarningBytes (Inf allowed), and valid JPEG2000 options.'];
+                    'nonnegative MemoryWarningBytes (Inf allowed), and valid decoder options.'];
                 return
             end
             [retained, workspace, samples, encoded] = ...
@@ -738,11 +740,12 @@ classdef File
                     options.MemoryWarningBytes);
             end
             candidate = obj;
+            % Each deferred image owns its decoder preferences, including
+            % when assembled from a different file. Forward explicit choices.
+            options.MemoryWarningBytes = Inf;
+            args = namedargs2cell(options);
             for k = indices
-                [image, ok, status] = candidate.imageValues(k).read( ...
-                    MaxPixels=options.MaxPixels, MaxBytes=options.MaxBytes, ...
-                    MemoryWarningBytes=Inf, JPEG2000Backend=options.JPEG2000Backend, ...
-                    JPEG2000Threads=options.JPEG2000Threads);
+                [image, ok, status] = candidate.imageValues(k).read(args{:});
                 if ~ok, status.index = k; return; end
                 candidate.imageValues(k) = image;
             end
@@ -751,6 +754,7 @@ classdef File
             end
             if ~report.valid
                 ok = false; status.code = 'MalformedFile';
+                status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
                 status.message = report.issues(1).message; return
             end
             obj = candidate; ok = true;

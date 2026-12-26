@@ -1,0 +1,131 @@
+// MATLAB calls and array ownership are confined to this gateway.
+#include "mex.h"
+#include "nfx/reader.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#include <limits>
+#include <new>
+
+namespace {
+using nfx::Error;
+using nfx::ErrorCode;
+constexpr double max_exact = 9007199254740992.0;
+static_assert(sizeof(std::size_t) >= 8, "NFX requires a 64-bit MATLAB host.");
+
+void require(bool valid, const char* message) {
+    if (!valid) throw Error(ErrorCode::invalid, message);
+}
+
+std::size_t integer(double value, double maximum = max_exact) {
+    require(value >= 1 && value <= maximum && std::floor(value) == value,
+            "Expected a positive, exactly representable integer.");
+    return static_cast<std::size_t>(value);
+}
+
+const double* numbers(const mxArray* value, std::size_t count) {
+    require(mxIsDouble(value) && !mxIsComplex(value) && !mxIsSparse(value) &&
+            mxGetNumberOfDimensions(value) == 2 && mxGetM(value) == 1 &&
+            mxGetN(value) == count, "Expected a real full double row of the specified length.");
+    return mxGetDoubles(value);
+}
+
+nfx::Bytes bytes(const mxArray* value) {
+    require(mxIsUint8(value) && !mxIsComplex(value) && !mxIsSparse(value) &&
+            mxGetNumberOfDimensions(value) == 2 && mxGetM(value) == 1 && mxGetN(value),
+            "Expected a nonempty uint8 byte row.");
+    return {mxGetUint8s(value), mxGetN(value)};
+}
+
+nfx::Layout layout(const mxArray* value) {
+    const auto* h = numbers(value, 8);
+    return {integer(h[0], 99999999), integer(h[1], 99999999), integer(h[2], 99999),
+            integer(h[3], 4294967295.0), integer(h[4], 8192), integer(h[5], 8192),
+            integer(h[6], 16), static_cast<char>(integer(h[7], 127))};
+}
+
+// Do not hold native resources across MATLAB allocations. A failed allocation
+// may jump out of the gateway. The caller discards any partially filled array.
+mxArray* allocate(const nfx::Shape& shape) {
+    mwSize dims[] = {shape.rows, shape.columns, shape.bands, shape.frames};
+    const auto type = shape.precision <= 8 ? mxUINT8_CLASS : mxUINT16_CLASS;
+    return mxCreateUninitNumericArray(4, dims, type, mxREAL);
+}
+
+nfx::Output output(mxArray* value) {
+    return {mxGetData(value), nfx::product(mxGetNumberOfElements(value), mxGetElementSize(value))};
+}
+
+void dispatch(int count, const mxArray* args[], mxArray*& result) {
+    require(count > 0 && mxIsChar(args[0]) && mxGetNumberOfDimensions(args[0]) == 2 &&
+            mxGetM(args[0]) == 1 && mxGetN(args[0]) < 32, "Expected an operation name.");
+    char op[32] = {};
+    for (std::size_t i = 0; i < mxGetN(args[0]); ++i) {
+        const auto c = mxGetChars(args[0])[i];
+        require(c > 0 && c < 128, "Expected an ASCII operation.");
+        op[i] = static_cast<char>(c);
+    }
+    if (std::strcmp(op, "info") == 0) {
+        require(count == 1, "info takes no arguments.");
+        result = mxCreateString("nfx-reader/1");
+        return;
+    }
+    if (std::strcmp(op, "nc") == 0) {
+        require(count == 4, "nc requires bytes, layout and MaxPixels.");
+        const auto src = bytes(args[1]);
+        const auto h = layout(args[2]);
+        const auto limit = integer(numbers(args[3], 1)[0]);
+        result = allocate(nfx::plan_nc(src, h, limit));
+        nfx::decode_nc(src, h, limit, output(result));
+        return;
+    }
+    throw Error(ErrorCode::invalid, "Unknown native reader operation.");
+}
+
+const char* status_name(ErrorCode code) {
+    switch (code) {
+        case ErrorCode::invalid: return "InvalidInput";
+        case ErrorCode::unsupported: return "UnsupportedFeature";
+        case ErrorCode::limit: return "ResourceLimit";
+        default: return "MalformedFile";
+    }
+}
+} // namespace
+
+void mexFunction(int nlhs, mxArray* lhs[], int nrhs, const mxArray* rhs[]) {
+    if (nlhs != 1 && nlhs != 4)
+        mexErrMsgIdAndTxt("nfx:NativeOutputs", "Request pixels or pixels, code, message, offset.");
+    mxArray* result = nullptr;
+    const char* code = "OK";
+    char message[1024] = {};
+    double offset = std::numeric_limits<double>::quiet_NaN();
+    try {
+        dispatch(nrhs, rhs, result);
+    } catch (const Error& error) {
+        code = status_name(error.code);
+        offset = static_cast<double>(error.offset);
+        std::snprintf(message, sizeof(message), "%s", error.what());
+    } catch (const std::bad_alloc&) {
+        code = "ResourceLimit";
+        std::snprintf(message, sizeof(message), "Native reader allocation failed.");
+    } catch (const std::exception& error) {
+        code = "MalformedFile";
+        std::snprintf(message, sizeof(message), "%s", error.what());
+    } catch (...) {
+        code = "MalformedFile";
+        std::snprintf(message, sizeof(message), "Unexpected native decoder failure.");
+    }
+    if (std::strcmp(code, "OK") != 0) {
+        if (result) mxDestroyArray(result);
+        if (nlhs == 1) mexErrMsgIdAndTxt("nfx:NativeRead", "%s: %s", code, message);
+        result = mxCreateNumericMatrix(0, 0, mxUINT8_CLASS, mxREAL);
+    }
+    lhs[0] = result;
+    if (nlhs == 4) {
+        lhs[1] = mxCreateString(code);
+        lhs[2] = mxCreateString(message);
+        lhs[3] = mxCreateDoubleScalar(offset);
+    }
+}

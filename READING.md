@@ -200,6 +200,36 @@ an editable concrete value and success status. This never changes the original
 attachment, infers an alias, or proves an undocumented format equivalent.
 See [inspectTREPayload](examples/inspectTREPayload.m) for a bounded example.
 
+## Decoder selection
+
+Use the same API with or without optional binaries.
+
+```matlab
+[file, ok, status] = nfx.File.read('capture.ntf', ...
+    Backend="matlab", readAll=true);
+[file, ok, status] = nfx.File.read('capture.ntf', ...
+    Backend="native", Threads=8);
+[image, ok, status] = file.images(1).read(Backend="matlab");
+```
+
+| Backend | Pixel reads |
+| --- | --- |
+| `"auto"` | Default. Prefer an installed decoder for the encoding, otherwise use MATLAB. |
+| `"matlab"` | Use MATLAB even when a binary is installed. |
+| `"native"` | Require the applicable MEX. Missing support returns `MissingDependency`. |
+
+The [native reader](native/README.md) handles uncompressed B, F and T
+layouts. For C8, the optional OpenJPEG MEX supplies the native decoder.
+Metadata-only reads require neither binary. A selected decoder failure
+ends the read. No other decoder is tried after a failure.
+
+`Threads` defaults to 4. It controls parallel decoders and has no effect
+on the single-threaded NC path. File, segment and collection reads accept
+both options. A later explicit setting replaces the corresponding stored
+choice for that call. Each deferred image keeps its choices when inserted
+into another file. On the same call, `JPEG2000Backend` (`auto`, `mex`,
+`matlab`) and `JPEG2000Threads` take precedence for C8 images.
+
 ## JPEG2000
 
 When pixels are requested, `JPEG2000Backend='auto'` uses the optional OpenJPEG

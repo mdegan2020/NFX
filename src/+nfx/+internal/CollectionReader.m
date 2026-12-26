@@ -3,18 +3,18 @@ classdef (Hidden) CollectionReader
     % Collections grow after source-size/count checks; no maximum buffer is
     % allocated for every possible file or temporal block.
     methods (Static)
-        function [collection, ok, status] = read(source, maxBytes, maxPixels, maxFiles, memoryWarningBytes, backend, threads)
-            if nargin < 5, memoryWarningBytes = 4 * 2^30; end
-            if nargin < 6, backend = 'auto'; end
-            if nargin < 7, threads = 4; end
+        function [collection, ok, status] = read(source, options)
+            maxBytes = options.MaxBytes; maxPixels = options.MaxPixels;
+            maxFiles = options.MaxFiles; memoryWarningBytes = options.MemoryWarningBytes;
+            [decoder, validDecoder] = nfx.internal.readerOptions(options);
             collection = nfx.MIECollection(); ok = false;
             status = nfx.internal.readStatus(); status.scope = 'collection';
             if ~validLimit(maxBytes) || ~validLimit(maxPixels) || ~validLimit(maxFiles) || ...
                     ~nfx.internal.validMemoryWarning(memoryWarningBytes) || ...
-                    ~nfx.internal.validJPEG2000Options(backend, threads)
+                    ~validDecoder
                 status.code = 'InvalidInput';
                 status.message = ['Collection limits must be positive finite double integers; ' ...
-                    'MemoryWarningBytes must be nonnegative (Inf allowed); check JPEG2000 options.'];
+                    'MemoryWarningBytes must be nonnegative (Inf allowed). Check decoder options.'];
                 return
             end
             manifestInput = isText(source);
@@ -68,7 +68,9 @@ classdef (Hidden) CollectionReader
                 end
                 [file, loaded, child] = nfx.File.read(filename, ...
                     MaxBytes=maxBytes - bytes, MaxPixels=max(1, maxPixels - samples), ...
-                    MemoryWarningBytes=Inf, JPEG2000Backend=backend, JPEG2000Threads=threads);
+                    MemoryWarningBytes=Inf, Backend=decoder.backend, Threads=decoder.threads, ...
+                    JPEG2000Backend=decoder.jpeg2000Backend, ...
+                    JPEG2000Threads=decoder.jpeg2000Threads);
                 if ~loaded, status = child; return, end
                 fileBytes = file.header.fl;
                 if fileBytes > maxBytes - bytes

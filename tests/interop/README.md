@@ -30,7 +30,7 @@ codec family. MATLAB provides another decode path.
 manifest = fullfile('tests', 'data', 'reference', 'manifest.json');
 results = runTests(Corpus=manifest);
 % Also require the optional in-memory OpenJPEG binary.
-results = runTests(Corpus=manifest, OpenJPEGMex=true);
+results = runTests(Corpus=manifest, OpenJPEGMex=true, NativeReader=true);
 ```
 
 ## Supply other local files
@@ -97,7 +97,8 @@ form uses the supplied file directly and ignores the generation options.
   Repeat noisy comparisons, especially when `CV` exceeds 0.1.
 - Throughputs use decimal megasamples and MB for selected image data only.
   `Backend` records the request. `EffectiveBackend` identifies the resolved
-  decoder, including the MATLAB path for uncompressed reads.
+  decoder. Use `"native"` for all native codecs, or `"mex"` to request
+  only the OpenJPEG MEX and use MATLAB for other formats.
   `Profile` describes the selected images or the file for metadata-only
   reads. `Rows` and `Columns` describe the first image. `Threads` is a request.
   MATLAB jobs run once per selection with no native thread setting applied.

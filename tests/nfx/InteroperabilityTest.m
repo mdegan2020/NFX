@@ -43,4 +43,9 @@ classdef InteroperabilityTest < NfxTest
             checkReaderCorpus(getenv('NFX_TEST_CORPUS'), t.folder, 'mex');
         end
     end
+    methods (Test, TestTags = {'ExternalCorpus', 'NativeReader', 'OpenJPEGMex'})
+        function referenceNative(t)
+            checkReaderCorpus(getenv('NFX_TEST_CORPUS'), t.folder, 'native');
+        end
+    end
 end
