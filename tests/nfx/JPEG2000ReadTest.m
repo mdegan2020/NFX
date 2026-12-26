@@ -21,6 +21,34 @@ classdef (TestTags = {'OpenJPEG'}) JPEG2000ReadTest < NfxTest
         end
     end
     methods (Test)
+        function matlabReaderNeedsNoNativeBackendOrEncoder(t, profile)
+            pixels = reshape(uint16(mod(0:32 * 35 * 5 - 1, 4096)), 32, 35, 5);
+            source = compressedFile(pixels, t.encoder, profile);
+            path = fullfile(t.folder, 'matlab.ntf');
+            source.write(path);
+            previous = getenv('NFX_OPENJPEG');
+            cleanup = onCleanup(@() setenv('NFX_OPENJPEG', previous));
+            setenv('NFX_OPENJPEG', '');
+            [file, ok, status] = nfx.File.read(path, JPEG2000Backend='matlab');
+            t.assertTrue(ok, status.message);
+            t.verifyFalse(file.images.pixelsLoaded);
+            t.verifyEqual(file.images.data, pixels);
+            [file, ok, status] = file.readSegment(1);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(file.images.data, pixels);
+            t.verifyEqual(file.images.J2KLRA().payload(), ...
+                source.images.J2KLRA().payload());
+            output = fullfile(t.folder, 'rewritten.ntf');
+            file.write(output);
+            t.verifyEqual(readBytes(output), readBytes(path));
+            if ~nfx.internal.hasOpenJPEGMex()
+                [~, ok, status] = nfx.File.read(path, readAll=true, ...
+                    JPEG2000Backend='mex');
+                t.verifyFalse(ok);
+                t.verifyEqual(status.code, 'MissingDependency');
+            end
+        end
+
         function metadataOnlyDefersCodestreamInspection(t)
             filename = fullfile(t.folder, 'deferred-bad-stream.ntf');
             t.sampleFile.write(filename);

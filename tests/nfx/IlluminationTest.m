@@ -1,5 +1,25 @@
 classdef IlluminationTest < NfxTest
     methods (Test)
+        function reservedBitsAndImpossibleSetCountsReturnDiagnostics(t)
+            bytes = fullIllumination().payload();
+            % Two bands, two other sources, one comment and three datums.
+            start = 1 + 44 + 2 * 32 + 2 + 2 * 40 + 1 + 80 + 84 + 83 + 84;
+            t.assertEqual(bytes(start:start + 2), uint8([255 255 0]));
+            for bit = 1:8
+                bad = bytes;
+                bad(start + 2) = bitset(bad(start + 2), bit);
+                [~, ok, status] = nfx.ILLUMB.deserialize(bad);
+                t.verifyFalse(ok);
+                t.verifyEqual(status.code, 'InvalidField');
+            end
+            count = start + 3 + 80;
+            t.assertEqual(char(bytes(count:count + 2)), '002');
+            bytes(count:count + 2) = uint8('003');
+            [~, ok, status] = nfx.ILLUMB.deserialize(bytes);
+            t.verifyFalse(ok);
+            t.verifyEqual(status.code, 'TruncatedPayload');
+        end
+
         function verticalReferencesExistExactlyWhenAnyHeightIsKnown(t)
             value = nfx.ILLUMB(lbound=.4,ubound=.7,datetime='20190621194935', ...
                 target_lat=36.588,target_lon=-116.943,sun_azimuth=180,sun_elev=76.8);

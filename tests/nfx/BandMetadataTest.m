@@ -1,5 +1,93 @@
 classdef BandMetadataTest < NfxTest
     methods (Test)
+        function altitudeSentinelSurvivesAttachmentAndFileRead(t)
+            bands = nfx.BANDSB(band=nfx.SpectralBand(), ...
+                radiometric_adjustment_surface='EARTH SURFACE');
+            bytes = bands.payload();
+            t.verifyEqual(bytes(119:122), uint8([128 0 0 0]));
+            [base, image] = fixtureFile();
+            image = image + bands;
+            [decoded, ok, status] = image.BANDSB();
+            t.verifyTrue(ok, status.message);
+            t.verifyTrue(isnan(decoded.atmospheric_adjustment_altitude));
+            file = nfx.File(header=base.header) + image;
+            path = fullfile(t.folder, 'surface.ntf');
+            file.write(path);
+            raw = readBytes(path);
+            at = strfind(char(raw), 'BANDSB00150') + 11;
+            t.assertNumElements(at, 1);
+            for sentinel = {bytes(147:150), uint8([255 192 1 23])}
+                raw(at + (146:149)) = sentinel{1};
+                putBytes(path, raw);
+                [copy, ok, status] = nfx.File.read(path, readAll=true);
+                t.assertTrue(ok, status.message);
+                t.verifyTrue(isnan(copy.images.BANDSB().atmospheric_adjustment_altitude));
+                output = fullfile(t.folder, 'copy.ntf');
+                copy.write(output, Overwrite=true);
+                t.verifyEqual(readBytes(output), raw);
+            end
+        end
+
+        function nonfiniteFieldsAndReservedBitsAreRejected(t)
+            bands = fullBandMetadata();
+            bytes = bands.payload();
+            for at = [31 35 147]
+                bad = bytes;
+                bad(at:at + 3) = uint8([127 192 0 0]);
+                [~, ok] = nfx.BANDSB.deserialize(bad);
+                t.verifyFalse(ok);
+            end
+            for bit = 2:6
+                bad = bytes;
+                bad(122) = bitset(bad(122), bit);
+                [~, ok, status] = nfx.BANDSB.deserialize(bad);
+                t.verifyFalse(ok);
+                t.verifyEqual(status.code, 'InvalidField');
+            end
+            bands.radiometric_adjustment_surface = 'EARTH SURFACE';
+            bands.atmospheric_adjustment_altitude = NaN;
+            bytes = bands.payload();
+            [copy, ok, status] = nfx.BANDSB.deserialize(bytes);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.aux_b(2).apr, bands.aux_b(2).apr);
+            bad = bytes;
+            bad(39:45) = uint8('0.25000');
+            [~, ok, status] = nfx.BANDSB.deserialize(bad);
+            t.verifyFalse(ok);
+            t.verifyEqual(status.code, 'NoncanonicalPayload');
+            for altitude = {[0 0 0 0], [127 128 0 0], [255 128 0 0]}
+                bad = bytes;
+                bad(147:150) = uint8(altitude{1});
+                [~, ok] = nfx.BANDSB.deserialize(bad);
+                t.verifyFalse(ok);
+            end
+        end
+
+        function segmentChecksCountAndRepresentativeWavelengths(t)
+            [base, image] = fixtureFile();
+            mismatch = image + fullBandMetadata();
+            report = mismatch.validate();
+            t.verifyTrue(any(strcmp({report.issues.id}, 'BandCount')));
+            tre = nfx.BANDSB(band=nfx.SpectralBand(cwave=.456789), ...
+                wave_length_unit='U');
+            image = image + tre;
+            t.verifyFalse(image.validate().valid);
+            image.header.isubcat = 456.79;
+            t.verifyTrue(image.validate().valid);
+            image.header.isubcat = 456.78;
+            file = nfx.File(header=base.header) + image;
+            t.verifyError(@() file.write(fullfile(t.folder, 'mismatch.ntf')), ...
+                'nfx:Invalid');
+            [~, image] = fixtureFile(ones(5, 7, 10, 'uint8'), 'MULTI');
+            tre.band = repmat(nfx.SpectralBand(nom_wave=8000), 1, 10);
+            tre.wave_length_unit = 'W';
+            image.header.isubcat = repmat(1250, 1, 10);
+            image = image + tre;
+            t.verifyTrue(image.validate().valid);
+            image.header.isubcat(10) = 1251;
+            t.verifyFalse(image.validate().valid);
+        end
+
         function minimalCubeHasLiteralBinaryAndUnknownFields(t)
             value = nfx.BANDSB(band=nfx.SpectralBand());
             expected = [uint8(['00001RAW' repmat(' ',1,21) 'D']) ...

@@ -43,15 +43,20 @@ classdef SNIPProfileTest < NfxTest
         function bandOrderWavelengthGroupsAndSpatialValuesAreEnforced(t)
             [file,image,m] = fixtureSNIP();
             bands = m.bands; bands.band(2).cwave = .4;
-            verifyIssue(t,rebuild(file,replace(image,'BANDSB',bands)),'SNIPBandOrder');
+            changed = image; changed.header.isubcat = [450 400];
+            verifyIssue(t,rebuild(file,replace(changed,'BANDSB',bands)),'SNIPBandOrder');
             bands = m.bands; bands.row_gsd = NaN; bands.row_gsd_unit = '';
             verifyIssue(t,rebuild(file,replace(image,'BANDSB',bands)),'SNIPSpatialResponse');
             bands = m.bands; bands.band(1).fwhm = []; bands.band(2).fwhm = [];
             verifyIssue(t,rebuild(file,replace(image,'BANDSB',bands)),'SNIPSpectralGroups');
             changed = image; changed.header.isubcat = [450 660];
-            verifyIssue(t,rebuild(file,changed),'SNIPBandWavelength');
+            verifyBandMismatch(t, rebuild(file, changed));
             bands = m.bands; bands.band(2).cwave = 10000;
-            verifyIssue(t,rebuild(file,replace(image,'BANDSB',bands)),'SNIPBandWavelength');
+            verifyBandMismatch(t, rebuild(file, replace(image, 'BANDSB', bands)));
+            bands = m.bands; bands.band = bands.band(1);
+            changed = rebuild(file, replace(image, 'BANDSB', bands));
+            report = changed.validate(SNIP_COMPLIANT=true);
+            t.verifyTrue(any(strcmp({report.issues.id}, 'SNIPBandCount')));
         end
         function timeGeometryDatumAndHistoryAreEnforced(t)
             [file,image,m] = fixtureSNIP(); illumination = m.illumination;
@@ -323,6 +328,17 @@ end
 function value = rebuild(file,image)
     %rebuild - Preserve the fixture's dataset identifier and citation
     [~,~,m] = fixtureSNIP(); value = nfx.File(header=file.header)+m.dataset+image+file.texts(1);
+end
+
+function verifyBandMismatch(t, file)
+    % Appendix X applies even when the optional profile is disabled.
+    for snip = [false true]
+        report = file.validate(SNIP_COMPLIANT=snip);
+        t.verifyFalse(report.valid);
+        id = 'BandWavelength';
+        if snip, id = 'SNIPBandWavelength'; end
+        t.verifyTrue(any(strcmp({report.issues.id}, id)));
+    end
 end
 
 function verifyIssue(t,file,id)

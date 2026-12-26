@@ -11,6 +11,103 @@ classdef AdditionalTRETest < NfxTest
         xmlGroup = {0, 5, 283, 773}
     end
     methods (Test)
+        function mixedEngineeringRecordsUseExactWireBytes(t)
+            % Descriptor order, byte order, and row-major sample order are
+            % specified directly here, independently of the encoder.
+            sample = single([1 -2.5; .5 0]);
+            pair = complex(single(2), single(-1));
+            entries = [nfx.ENGRDA.entry('F', sample, ' m') ...
+                nfx.ENGRDA.entry('D', -1.5) ...
+                nfx.ENGRDA.entry('C', pair) ...
+                nfx.ENGRDA.entry('S', int16([-2 256])) ...
+                nfx.ENGRDA.entry('T', ['X' char(10)], 'NA') ...
+                nfx.ENGRDA.entry('B', uint8([0 128 255]))];
+            entries(6).engtyp = 'B';
+            expected = [uint8(['Sensor' repmat(' ', 1, 14) '006']) ...
+                uint8('01F00020002R4 m00000004') ...
+                uint8([63 128 0 0 192 32 0 0 63 0 0 0 0 0 0 0]) ...
+                uint8('01D00010001R8UD00000001') ...
+                uint8([191 248 0 0 0 0 0 0]) ...
+                uint8('01C00010001C8UD00000001') ...
+                uint8([64 0 0 0 191 128 0 0]) ...
+                uint8('01S00020001S2UD00000002') uint8([255 254 1 0]) ...
+                uint8('01T00020001A1NA00000002X') uint8(10) ...
+                uint8('01B00030001B1UD00000003') uint8([0 128 255])];
+            tre = nfx.ENGRDA(resrc="Sensor", redata=entries);
+            t.verifyEqual(tre.payload(), expected);
+            [copy, ok, status] = nfx.ENGRDA.deserialize(expected);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.redata, entries);
+            t.verifyEqual(nfx.ENGRDA.values(copy.redata(1), single(0)), sample);
+            t.verifyEqual(nfx.ENGRDA.values(copy.redata(3), pair), pair);
+            [~, ok] = nfx.ENGRDA.deserialize(expected(1:end - 1));
+            t.verifyFalse(ok);
+        end
+
+        function engineeringRejectsUnsupportedComplexIntegers(t)
+            value = complex(int16(2), int16(-1));
+            t.verifyError(@() nfx.ENGRDA.entry('X', value), 'nfx:EngineeringType');
+            entry = nfx.ENGRDA.entry('X', int16(2));
+            [data, ok, status] = nfx.ENGRDA.values(entry, value);
+            t.verifyFalse(ok);
+            t.verifyEmpty(data);
+            t.verifyEqual(status.code, 'InvalidInput');
+        end
+
+        function charAndStringBlanksHaveIdenticalMeaning(t)
+            for blank = {'', ' ', "", " "}
+                value = blank{1};
+                tre = fixtureAdditionalTRE('ENGRDA');
+                tre.resrc = value;
+                t.verifyFalse(tre.validate().valid);
+                tre.resrc = 'Source';
+                tre.redata.engdatu = value;
+                t.verifyFalse(tre.validate().valid);
+                geo = nfx.GEOPSB(dag=value);
+                t.verifyFalse(geo.validate().valid);
+                geo = nfx.GEOPSB(dvr=value, vdcdvr=value, grd=value);
+                t.verifyTrue(geo.validate().valid);
+                sec = fixtureAdditionalTRE('SECURA');
+                sec.seccomp = value;
+                t.verifyTrue(sec.validate().valid);
+            end
+            tre = fixtureAdditionalTRE('ENGRDA');
+            bytes = tre.payload();
+            bytes(37:38) = uint8('  ');
+            [~, ok] = nfx.ENGRDA.deserialize(bytes);
+            t.verifyFalse(ok);
+            xml = nfx.XMLDCA(treshft="", treshabs="", tredata=uint8('<a/>'));
+            t.verifyEqual(xml.treshl, 0);
+            xml = xml.updateCRC();
+            t.verifyEqual(xml.treshl, 5);
+        end
+
+        function knownUncheckedContentDoesNotHidePrerequisites(t)
+            [base, image] = fixtureFile();
+            unrelated = fixturePublishedTRE('ATTPTA');
+            sec = fixtureAdditionalTRE('SECURA');
+            sec.fdattim = base.header.fdt;
+            companions = {sec, fixtureAdditionalTRE('BNDPLC'), fixturePolynomial()};
+            ids = {'MissingFileSecurity', 'MissingGEOPSB', 'RSMCompanions'};
+            for k = 1:numel(ids)
+                file = nfx.File(header=base.header) + unrelated + ...
+                    (image + companions{k});
+                report = file.validate();
+                t.verifyTrue(hasIssue(report, 'TREContextUnchecked'));
+                t.verifyTrue(hasIssue(report, ids{k}));
+                t.verifyFalse(report.valid);
+                t.verifyFalse(report.complete);
+            end
+            file = base + unrelated + nfx.GEOPSB(typ='MAP', uni='M');
+            t.verifyTrue(hasIssue(file.validate(), 'MissingProjection'));
+            file = fileFor('PIXQLA');
+            quality = file.images(2).removeTRE(1) + fixturePublishedTRE('PIXMTA');
+            t.verifyTrue(hasIssue(quality.validate(), 'PixelQualityImage'));
+            file = fileFor('CSCCGA');
+            cloud = file.images(1).removeTRE(1) + fixturePublishedTRE('PIXMTA');
+            t.verifyTrue(hasIssue(cloud.validate(), 'CloudImage'));
+        end
+
         function publishedFieldLayoutsHaveIndependentBytes(t)
             block = fixtureAdditionalTRE('BLOCKA');
             t.verifyEqual(block.payload(), uint8(['010000000005' ...
@@ -153,6 +250,17 @@ classdef AdditionalTRETest < NfxTest
             tre.treshrp = 'NFX'; tre.treshsi = 'Synthetic fixture';
             tre.treshsv = '1'; tre.treshsd = '2026-09-18';
             t.verifyEqual(tre.treshl, 283);
+            tre.treshsv = " ";
+            t.verifyFalse(tre.validate().valid);
+            tre.treshsv = "1";
+            for blank = {' ', " "}
+                tre.treshabs = blank{1};
+                t.verifyEqual(tre.treshl, 773);
+                [copy, ok, status] = nfx.XMLDCA.deserialize(tre.payload());
+                t.assertTrue(ok, status.message);
+                t.verifyEqual(copy.payload(), tre.payload());
+            end
+            tre.treshabs = '';
             tre.treshlpt = '+00.00000000+000.00000000';
             tre.treshli = 'ID'; tre.treshlin = 'Example';
             t.verifyEqual(tre.treshl, 773);
@@ -160,6 +268,7 @@ classdef AdditionalTRETest < NfxTest
             t.assertTrue(ok, status.message);
             t.verifyEqual(copy.payload(), tre.payload());
             tre.treshlin = ''; t.verifyFalse(tre.validate().valid);
+            tre.treshlin = ""; t.verifyFalse(tre.validate().valid);
         end
 
         function securityEnvelopeAndHeaderPrerequisites(t)

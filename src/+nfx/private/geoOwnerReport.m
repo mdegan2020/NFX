@@ -18,7 +18,7 @@ function report = geoOwnerReport(records, inherited) %#codegen
     end
     coverage = unknownTREReport(records);
     inheritedCoverage = unknownTREReport(inherited);
-    complete = coverage.complete && inheritedCoverage.complete;
+    complete = ~hasUnknownTRE(coverage) && ~hasUnknownTRE(inheritedCoverage);
     report = issue(report, ~isempty(bounds) && ~present && complete, ...
         'MissingGEOPSB', 'A bounding polygon requires its GEOPSB coordinate reference.');
     if ~present, return; end

@@ -59,7 +59,14 @@ lookups accept an occurrence index or `ID=attachmentID`.
 For the unchecked RSM, BCHIPA, ATTPTA, NBLOCA, J2KLRB, CSEPHA and PIXMTA
 relationships below, NFX emits `TREContextUnchecked` and sets
 `report.complete` / `status.metadata_complete` false. CCINFA does the same
-when it contains detail bytes. Valid payloads can still be read and written.
+when it contains detail bytes. These warnings leave prerequisite checks
+active for other known records, including file-level SECURA and GEOPSB.
+
+- Each SECTGA needs a designator or BE identifier. EXOPTA and EXPLTB
+  `n_sec` counts must match the effective secondary targets. The physical
+  file can contain up to 250 SECTGA records. In overlapping frame contexts
+  SECTGA records combine and later USE00A records override earlier ones.
+- REGPTB and REGPTC require unique point identifiers after ten-byte padding.
 
 - Metadata encoders do not implement new image codecs or sensor-model
   calculations. IOMAPA and S2EVPA describe conversions; they do not apply
@@ -75,7 +82,9 @@ when it contains detail bytes. Valid payloads can still be read and written.
 - CSEPHA supports individual payloads. Checking a complete multi-instance
   ephemeris series and product-specific sample requirements is external.
 - RSMAPA, RSMDCA and RSMECA validate their own parameter indexing, coordinate
-  frames and covariance matrices. Full relationships with other model
+  frames and covariance matrices. RSMECA requires positive definite subgroup
+  covariance and positive semidefinite unmodeled covariance, both before
+  and after encoding. Full relationships with other model
   records and images are not checked for these older layouts.
 - GeoSDE fields do not add coordinate transformations or complete GeoSDE
   product validation. BNDPLC retains its existing topology checks.

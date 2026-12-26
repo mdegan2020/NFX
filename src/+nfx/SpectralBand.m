@@ -125,8 +125,7 @@ classdef (Sealed) SpectralBand
         end
         function value = get.byte_count(obj) %#codegen
             %get.byte_count - Count all selected band fields
-            widths = [zeros(1,6) 48 32 24 16 14 16 10 14 16 11 6 16 8 14 7 7 7 7 7 5 3 1 50 0 0 0];
-            value = sum(double(obj.maskBits()).*widths);
+            value = sum(double(obj.maskBits()) .* bandFieldWidths());
         end
         function report = validate(obj) %#codegen
             %VALIDATE - Check complete mask groups and supplied field values

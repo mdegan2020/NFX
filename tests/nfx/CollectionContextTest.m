@@ -1,5 +1,40 @@
 classdef CollectionContextTest < NfxTest
     methods (Test)
+        function usageOverrideIsLimitedToSelectedFrames(t)
+            [base, image] = fixtureMotion();
+            first = fixturePublishedTRE('USE00A');
+            second = first;
+            second.angle_to_north = 13;
+            wrapper = nfx.FSYNWA(start_frame_number=2) + second;
+            file = nfx.File(header=base.header) + (image + first + wrapper);
+            for frame = 1:3
+                records = file.effectiveTREs(1, frame);
+                usage = records(strcmp({records.tag}, 'USE00A'));
+                t.assertNumElements(usage, 1);
+                if frame == 1
+                    t.verifyEqual(usage.payload, first.payload());
+                else
+                    t.verifyEqual(usage.payload, second.payload());
+                end
+            end
+            t.verifyEqual(file.images.USE00A().payload(), first.payload());
+        end
+
+        function secondaryTargetsAugmentAcrossCollectionFiles(t)
+            collection = fixtureMIECollection();
+            first = nfx.SECTGA(sec_id='FIRST');
+            second = nfx.SECTGA(sec_id='SECOND');
+            collection.blocks(1).image = collection.blocks(1).image + first;
+            wrapper = hierarchy('CS','1','TI','1', ...
+                hierarchy('CM','1','TB','1',second));
+            collection.manifest_template = nfx.File(header=collection.header) + wrapper;
+            files = collection.plan();
+            records = files(2).file.effectiveTREs(1);
+            targets = records(strcmp({records.tag}, 'SECTGA'));
+            t.verifyEqual(sortrows(vertcat(targets.payload)), ...
+                sortrows([first.payload(); second.payload()]));
+        end
+
         function temporalBlocksMaySelectEveryCameraWithoutAnExplicitCM(t)
             collection = fixtureMIECollection(); rpc = fixtureRPC();
             wrapper = hierarchy('CS','1','TI','1',nfx.CONTXA(context_type='TB',index_list='1')+rpc);

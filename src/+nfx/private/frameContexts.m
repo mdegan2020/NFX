@@ -3,6 +3,11 @@ function [contexts,report] = frameContexts(nodes,images,catalog) %#codegen
     record = struct('tag','      ','payload',zeros(1,0,'uint8'),'byte_offset',0,'file_index',0);
     context = struct('image',0,'first',0,'last',0,'records',repmat(record,1,0),'file_records',repmat(record,1,0));
     contexts = repmat(context,1,0); report = newReport('MIE metadata contexts');
+    % Count local physical records once, before resolving frame selections.
+    secondary = strcmp({nodes.tag}, 'SECTGA') & [nodes.source] == 0;
+    report = addIssue(report, nnz(secondary) > 250, 'SecondaryTargetCount', ...
+        'SECTGA', 'A file may contain at most 250 secondary target records.', ...
+        'STDI-0002-1 Appendix E, E.3.13');
     if nargin < 3, catalog = contextCatalog(nodes,images); end
     state = struct('selection',zeros(0,3),'scope',1,'sync',false,'async',false, ...
         'asyncStart','','aggregate',false,'sets',catalog.set,'intervals',catalog.interval, ...
@@ -120,13 +125,15 @@ function selected = precedence(nodes,states,selected) %#codegen
     %precedence - Preserve augment/partial records and resolve scalar overrides
     keep = true(size(selected));
     scalar = {'GEOPSB','BNDPLC','PIXQLA','CSCCGA','RPC00B','CSCRNA','ICHIPB','CSEXRB','CSRLSB','CSWRPB', ...
-        'RSMIDA','RSMPIA','RSMGIA','RSMAPB','RSMECB'};
+        'RSMIDA','RSMPIA','RSMGIA','RSMAPB','RSMECB','USE00A'};
     for a = 1:numel(selected)
         i = selected(a);
         for b = 1:numel(selected)
             j = selected(b);
             if ~knownTRE(nodes(i).tag), continue; end
             if i == j || nodes(i).source ~= nodes(j).source || ~strcmp(nodes(i).tag,nodes(j).tag), continue; end
+            % Appendix AF names SECTGA as augmenting and USE00A as overriding.
+            if strcmp(nodes(i).tag, 'SECTGA'), continue; end
             if states(i).async && states(j).sync, keep(a) = false; continue; end
             if states(i).async && states(j).async && nodes(j).owner == 0 && ...
                     mieTimeCompare(mieTimeValue(states(i).asyncStart),mieTimeValue(states(j).asyncStart)) <= 0 && ...
@@ -137,7 +144,9 @@ function selected = precedence(nodes,states,selected) %#codegen
             % an explicit override while retaining each original snapshot.
             section = any(strcmp(nodes(i).tag,{'RSMPCA','RSMGGA'})) && ...
                 isequal(nodes(i).payload(1:126),nodes(j).payload(1:126));
-            if (any(strcmp(nodes(i).tag,scalar)) || section) && (nodes(i).parent > 0 || nodes(j).parent > 0) && ...
+            wrapped = nodes(i).parent > 0 || nodes(j).parent > 0;
+            if (any(strcmp(nodes(i).tag,scalar)) || section) && ...
+                    (wrapped || strcmp(nodes(i).tag, 'USE00A')) && ...
                     (~states(i).sync || ~states(j).async) && nodes(j).offset > nodes(i).offset
                 keep(a) = false;
             end
@@ -168,7 +177,7 @@ function [selected,report] = crossFileSelection(nodes,selected,report) %#codegen
             if ~knownTRE(first.tag), continue; end
             if isequal(first.payload,second.payload), keep(b) = false; continue; end
             augment = any(strcmp(first.tag,{'FREESA','MATESA','ILLUMB','FCRNSA', ...
-                'ENGRDA','XMLDCA','SECURA','MSTGTA','BLOCKA'}));
+                'ENGRDA','XMLDCA','SECURA','MSTGTA','SECTGA','BLOCKA'}));
             sections = any(strcmp(first.tag,{'RSMPCA','RSMGGA'})) && ~isequal(first.payload(121:126),second.payload(121:126));
             report = issue(report,~augment && ~sections,'CrossFilePrecedence', ...
                 'Overlapping metadata from different files have no defined byte-offset order; supply an unambiguous set.');

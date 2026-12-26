@@ -52,7 +52,7 @@ function report = snipReport(header,images,texts,records,des) %#codegen
         report = snipIssue(report,any(ismember(tags,{'CONTXA','FSYNWA','FASYWA','MTIMSA'})), ...
             'SNIPMetadataScope',sprintf('images(%d)',k),'Motion/frame contexts are outside the selected still-image profile.','6.4');
         selected = find(strcmp(tags,'BANDSB'));
-        if isscalar(selected), report = mergeReport(report,snipBandReport(item(selected).payload,h),sprintf('images(%d).',k)); end
+        if isscalar(selected), report = mergeReport(report,snipBandReport(item(selected).payload),sprintf('images(%d).',k)); end
         selected = find(strcmp(tags,'AIMIDB'));
         if isscalar(selected)
             report = snipIssue(report,~strcmp(char(item(selected).payload(1:14)),char(h.idatim)), ...

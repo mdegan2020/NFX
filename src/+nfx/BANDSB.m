@@ -128,9 +128,14 @@ classdef (Sealed) BANDSB < nfx.TRE
                 if reader.ok
                     obj.radiometric_adjustment_surface = value;
                 end
-                [value, reader] = reader.float32(1, -1e38, 1e38);
-                if reader.ok
-                    obj.atmospheric_adjustment_altitude = value;
+                if strcmp(strtrim(value), 'WITHIN ATMOSPHERE')
+                    [altitude, reader] = reader.float32(1, -1e38, 1e38);
+                    if reader.ok
+                        obj.atmospheric_adjustment_altitude = altitude;
+                    end
+                else
+                    % Appendix X, Table X.6-1 requires NaN on other surfaces.
+                    reader = reader.float32NaN(float32Bytes(NaN));
                 end
             end
             if flags(31)
@@ -151,9 +156,7 @@ classdef (Sealed) BANDSB < nfx.TRE
                     obj.wave_length_unit = value;
                 end
             end
-            widths = [zeros(1, 6) 48 32 24 16 14 16 10 14 16 11 6 16 ...
-                8 14 7 7 7 7 7 5 3 1 50 0 0 0];
-            width = sum(double(flags) .* widths);
+            width = sum(double(flags) .* bandFieldWidths());
             if reader.ok && count * width > numel(data) - reader.position + 1
                 reader = reader.fail('TruncatedPayload', ...
                     'Band definitions exceed the remaining payload.');

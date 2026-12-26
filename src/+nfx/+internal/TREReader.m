@@ -196,6 +196,20 @@ classdef (Hidden) TREReader
             end
         end
 
+        function obj = float32NaN(obj, canonical) %#codegen
+            %float32NaN - Accept any IEEE NaN for a required sentinel.
+            % Normalize only the reader's replay copy. The stored record
+            % retains the original sign and payload bits.
+            at = obj.position;
+            [bits, obj] = obj.unsigned(4);
+            if ~obj.ok, return; end
+            if ~isnan(typecast(uint32(bits), 'single'))
+                obj = obj.fail('InvalidNumber', 'Expected an IEEE binary32 NaN.');
+                return
+            end
+            obj.data(at:at + 3) = canonical;
+        end
+
         function obj = literal(obj, expected) %#codegen
             %literal - Check a fixed reserved field or format discriminator
             [raw, obj] = obj.take(numel(expected));

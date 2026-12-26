@@ -1,5 +1,57 @@
 classdef PublishedTREBoundaryTest < NfxTest
     methods (Test)
+        function uniqueRegistrationIdentifiersUsePaddedBytes(t)
+            for tag = {'REGPTB', 'REGPTC'}
+                tre = fixturePublishedTRE(tag{1});
+                tre.points(2) = tre.points(1);
+                tre.points(2).lon = 2;
+                t.verifyFalse(tre.validate().valid);
+                tre.points(2).pid = "P1 ";
+                t.verifyFalse(tre.validate().valid);
+                tre.points(2).pid = "P2";
+                bytes = tre.payload();
+                offset = 5 + (numel(bytes) - 4) / 2;
+                bytes(offset:offset + 9) = bytes(5:14);
+                [~, ok] = tre.deserialize(bytes);
+                t.verifyFalse(ok);
+            end
+        end
+
+        function secondaryTargetsRequireAnIdentifierAndCorrectCount(t)
+            [~, image] = fixtureFile();
+            t.verifyFalse(nfx.SECTGA(sec_id=" ", sec_be="").validate().valid);
+            [~, ok] = nfx.SECTGA.deserialize(uint8([repmat(' ', 1, 27) '0']));
+            t.verifyFalse(ok);
+            first = nfx.SECTGA(sec_id='A');
+            second = nfx.SECTGA(sec_be="123");
+            for tag = {'EXOPTA', 'EXPLTB'}
+                header = fixturePublishedTRE(tag{1});
+                header.n_sec = 1;
+                withCount = image + header;
+                t.verifyFalse(withCount.validate().valid);
+                withCount = withCount + first;
+                t.verifyTrue(withCount.validate().valid);
+                withCount = withCount + second;
+                t.verifyFalse(withCount.validate().valid);
+            end
+        end
+
+        function secondaryTargetLimitSpansPhysicalImages(t)
+            [base, image] = fixtureFile();
+            first = image.removeTRE(1);
+            second = first;
+            second.header.idlvl = 2;
+            for k = 1:125
+                first = first + nfx.SECTGA(sec_id=sprintf('A%d', k));
+                second = second + nfx.SECTGA(sec_id=sprintf('B%d', k));
+            end
+            file = nfx.File(header=base.header) + first + second;
+            t.verifyTrue(file.validate().valid);
+            file = file.replaceImage(2, second + nfx.SECTGA(sec_id='B126'));
+            report = file.validate();
+            t.verifyTrue(any(strcmp({report.issues.id}, 'SecondaryTargetCount')));
+        end
+
         function decimalSpacingRejectsUnderflow(t)
             grid = nfx.GRDPSB.gridsEntry();
             grid.bad = 'GRID'; grid.lod = 1e-11; grid.lad = 1;
@@ -133,6 +185,7 @@ classdef PublishedTREBoundaryTest < NfxTest
             point.uniaah = 'M'; point.aah = 1.25;
             point.uniaav = 'M'; point.aav = 2.5;
             tre.points = [point point];
+            tre.points(2).pid = 'P2';
             roundTrip(t, tre);
             point.uniaah = ''; tre.points = point;
             t.verifyFalse(tre.validate().valid);
@@ -218,7 +271,25 @@ classdef PublishedTREBoundaryTest < NfxTest
             roundTrip(t, tre);
             tre.urc = 2;
             t.verifyFalse(tre.validate().valid);
+            % This PSD matrix becomes indefinite at exponent -99.
+            tre.urr = 1.4e-113; tre.urc = 1.8e-113; tre.ucc = 2.4e-113;
+            t.verifyFalse(tre.validate().valid);
+            tre.urr = 1; tre.urc = 1; tre.ucc = 1;
+            roundTrip(t, tre);
+            tre = fixturePublishedTRE('RSMECA');
+            bytes = tre.payload();
+            % ERRCVG precedes TCDF, NCSEG, two pairs and the mapping.
+            field = numel(bytes) - 2 - 5 * 21 - 20 + (0:20);
+            t.assertEqual(char(bytes(field)), '+1.00000000000000E+00');
+            bytes(field) = uint8('+0.00000000000000E+00');
+            [~, ok, status] = nfx.RSMECA.deserialize(bytes);
+            t.verifyFalse(ok);
+            t.verifyEqual(status.code, 'InvalidMetadata');
+            tre.groups(1).errcvg = 0;
+            t.verifyFalse(tre.validate().valid);
             tre = fixturePublishedTRE('RSMDCA');
+            tre.dercov = 0;
+            roundTrip(t, tre);
             other = tre.images; other.iidi = 'OTHER';
             tre.images = [tre.images other]; tre.dercov = [1 0.5 2];
             roundTrip(t, tre);

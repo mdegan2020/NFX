@@ -2,6 +2,7 @@ function [kind, width] = engineeringPrototype(value) %#codegen
     %engineeringPrototype - Map a native class to a fixed wire descriptor
     kind = 'B';
     width = 0;
+    if isinteger(value) && ~isreal(value), return; end
     if ischar(value)
         kind = 'A'; width = 1;
     elseif isa(value, 'uint8')

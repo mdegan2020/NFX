@@ -46,7 +46,9 @@ lengths and symbol counts derive automatically. `engdata` always contains a
 `uint8` row in big-endian, row-major wire order. Entries can differ in shape,
 element type and byte length without storing heterogeneous decoded objects.
 
-The conversion helpers support native integers, real single/double, complex
+Supply nonblank source and label text and a units code for each entry.
+Use `NA` when units do not apply or `UD` (the default) for undefined units.
+The conversion helpers support real integers, real single/double, complex
 single and BCS character matrices (printable ASCII plus LF, FF and CR).
 `values` takes a scalar prototype to fix
 the return type. Unusual integer byte widths remain available as raw bytes.

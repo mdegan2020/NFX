@@ -67,9 +67,10 @@ end
 
 The bounded reader supports the layouts NFX writes: native still/motion
 pixels, multiple images, text, TREs/wrappers/overflow, generic and typed sensor
-DESs, and existing lossless NPJE/EPJE segments. JPEG2000 decoding uses the
-optional MEX when installed and MATLAB otherwise;
-reading and unchanged-codestream rewriting require no OpenJPEG encoder.
+DESs, and existing lossless NPJE/EPJE segments. MATLAB decoding is a supported
+path with or without the optional MEX. Use `JPEG2000Backend='matlab'` to select
+it explicitly. The default uses the MEX when installed and MATLAB otherwise.
+Reading and unchanged-codestream rewriting require no OpenJPEG encoder.
 
 `File.read` loads headers, TREs, text and DESs by default, skipping image
 payloads. Use `readAll=true` or `readSegment=[1 2]` to retain selected pixels.
@@ -162,7 +163,8 @@ for a SENSRB positive standard deviation encoded as underflow zero.
 Compressed images expose their derived original NPJE/EPJE record through
 `image.J2KLRA`; its reserved attachment ID is zero. The returned copy is
 editable, while the stored record remains derived from compression.
-ENGRDA and unrestricted external NITF parsing remain outside this scope.
+For engineering matrices, use [ENGRDA's typed conversion helpers](TRE_SUPPORT.md).
+The reader remains limited to the documented NFX layouts.
 
 Unknown tags read from a file retain their exact opaque payloads, including
 inside supported wrappers and overflow. `image.tre(index)` displays their
@@ -211,7 +213,18 @@ when their tags have no known concrete schema.
 
 These definitions encode caller-supplied metadata. They do not calculate radiometry, illumination, aircraft state, sensor identity, or processing history. The pinned definitions use the supplied STDI-0002 appendices through 2025. Additional registry values absent from those publications are not assumed valid.
 
-`BANDSB` takes a row of `nfx.SpectralBand` values. It derives counts and masks, requires matching optional groups across bands, and supports all defined binary and auxiliary fields. Cube and per-band numeric metadata remain double until field encoding. `ILLUMB` uses band-by-set matrices, other-source-by-band-by-set arrays, and explicit `P`/`M` methods. Supply its vertical reference when any target height is known; leave both vertical reference fields blank when all heights are unknown. Unknown, omitted, and partially known values follow each record's own field rules.
+`BANDSB` takes one `nfx.SpectralBand` per stored band. It derives counts and
+masks and requires matching optional groups across bands. If you supply
+`cwave` or `nom_wave`, set the corresponding `ImageHeader.isubcat` in
+nanometers. NFX compares the encoded values at the six-byte header precision,
+including conversion from wavenumbers. These checks apply even with SNIP
+disabled. When an adjustment surface is present, supply a finite altitude
+for `WITHIN ATMOSPHERE` and leave it at `NaN` for every other surface.
+Imported records retain their original IEEE NaN bytes.
+
+`ILLUMB` uses band-by-set matrices, other-source-by-band-by-set arrays, and
+explicit `P`/`M` methods. Supply its vertical reference when any target height
+is known. Leave both vertical reference fields blank when all heights are unknown.
 
 `MTIMSA` keeps `dt` and `dt_multiplier` as native `uint64`, including values above `flintmax`. Its derived `dt_size` supports one through eight bytes; an explicit width must fit every delta. Timestamps preserve their supplied decimal text and permitted unknown digits.
 

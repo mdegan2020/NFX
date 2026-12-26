@@ -1067,7 +1067,7 @@ classdef File
                 [contexts,child] = resolveContexts(obj,h,plan);
                 report = mergeReport(report,child,'');
                 if child.valid
-                    report = mergeReport(report,contextImageReport(contexts,plan.images),'');
+                    report = mergeReport(report,contextImageReport(contexts,plan.images,snip),'');
                     report = mergeReport(report, supportFileReport( ...
                         contexts, plan.images, plan.positions), '');
                     for c = 1:numel(contexts)
@@ -1082,19 +1082,19 @@ classdef File
                     for c = 1:numel(contexts)
                         coverage = unknownTREReport(contexts(c).file_records);
                         report = mergeReport(report, coverage, '');
-                        if ~coverage.complete, continue; end
+                        if hasUnknownTRE(coverage), continue; end
                         report = mergeReport(report,glasHeaderContextReport(contexts(c).file_records,plan.des), ...
                             sprintf('contexts(%.0f).file.',c));
                     end
                     views = contextViews(contexts,plan.images);
                     positions = plan.positions([contexts.image],:);
-                    completeMetadata = nfx.internal.metadataComplete(report);
-                    if completeMetadata
+                    knownModels = ~hasUnknownTRE(report);
+                    if knownModels
                         report = mergeReport(report,rsmFileReport(views,positions),'rsm.');
                     end
                     report = mergeReport(report,glasFileReport( ...
                         obj.store.records,views,plan.des,positions, ...
-                        completeMetadata),'glas.');
+                        knownModels),'glas.');
                 end
             end
             report = addIssue(report, numel(unique(levels)) ~= numel(levels), 'DisplayLevel', ...
