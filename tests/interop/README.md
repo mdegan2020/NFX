@@ -76,6 +76,8 @@ shows the fields. Replace each digest with 64 lowercase hexadecimal digits.
 - Use `NC`, `C5`, `M5`, `NPJE` or `EPJE` for `profile`. The tests compare metadata-only,
   deferred selected and full reads, original compressed snapshots, native
   classes, dimensions, every sample through its digest and rewritten bytes.
+  Each deferred image also supplies a bottom-right chip across all bands
+  and frames. The expected values come from the digest-checked full image.
   No data is uploaded. Test output files use a temporary folder.
 
 ## Benchmark a workload

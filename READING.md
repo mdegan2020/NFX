@@ -32,6 +32,71 @@ only the NFX `src` folder. Namespace subfolders resolve through that parent.
 Recursively adding the repository root can expose old validation checkouts
 under the ignored `artifacts/` folder.
 
+### Read a region or overview
+
+Start with the default metadata read. For a large JPEG2000 image, the
+following returns a 1,000 by 1,000 chip and then an overview of the whole
+image at one eighth of the original resolution along each axis.
+
+```matlab
+[file, ok, status] = nfx.File.read('source.ntf');
+assert(ok, status.message);
+image = file.images(1);
+
+[chip, ok, status] = image.readRegion( ...
+    Rows=[2001 3000], Columns=[8001 9000]);
+assert(ok, status.message);
+
+[overview, ok, status] = image.readRegion(Reduction=3);
+assert(ok, status.message);
+assert(~image.pixelsLoaded);
+```
+
+`Rows` and `Columns` each take an inclusive, one-based `[first last]`
+range in **full-resolution source coordinates**. Omit either range to
+include that entire dimension. The result contains every band and frame
+in the native sample class. The default `Reduction=0` gives exactly the
+same values as indexing the full pixel array.
+
+NPJE and EPJE also support `Reduction` from 1 through 5. NFX decodes a
+JPEG2000 wavelet resolution level. Combine ranges with a reduction to
+return the corresponding rectangle of the overview. Map **each** range
+endpoint to `ceil(endpoint / 2^Reduction)`. For instance, source rows
+8 through 17 at level 3 cover overview rows 1 through 3. A 5,000 by
+15,000 source gives a 625 by 1,875 overview at that level.
+
+The returned array is independent. No pixels or compression snapshots
+are added to the original value. A deferred image still requires its
+unchanged source file, and `status.pixels_complete` still reports whether
+the image retains all pixels. On failure the result is empty and `ok`
+is false. For a loaded image, a level-zero request indexes memory directly.
+Higher levels use the stored JPEG2000 snapshot. Replacing pixels or
+uncompressing removes that snapshot. Positive reductions on NC, C5 and M5
+return `UnsupportedFeature`.
+
+| Storage | Work on a deferred region |
+| --- | --- |
+| NC | Seek to intersecting storage blocks and copy significant samples. |
+| C5, M5 with only a pad mask | Scan frame boundaries from the beginning through the last touched block. Only touched blocks undergo pixel decoding. Later rows can take longer. |
+| M5 with a block mask | Check the mask directory and the first stored frame's APP6, then fetch intersecting stored blocks by offset. Omitted pixels use the usual fill rules. |
+| C8 | Check the main header and tile-part directory. For a crop, fetch all parts of intersecting tiles. A whole-image overview still reads the complete encoded stream. |
+
+A full-resolution region checks the returned source samples, including
+binary or percentage CLOUD codes. Reduced wavelet values can be intermediate
+intensities even for a binary source. Other samples or unvisited tiles can
+still be corrupt. Use `read` for complete image checks.
+The MATLAB-only path works for every layout above. Rebuild older reader
+or OpenJPEG MEX files to enable their region operations.
+
+This host method accepts the [decoder options](#decoder-selection) and
+inherits limits from the deferred image. `MaxPixels` counts **returned**
+samples across all bands and frames at the requested level. `MaxBytes`
+limits image payload bytes read, including needed markers, tables, any
+sequential scan and complete selected blocks or tile-parts. Source header
+identity checks are separate. An already loaded image needs no payload
+I/O. Block, tile and codec workspaces can be larger than the returned
+array. [Memory warnings](#limits-and-diagnostics) are advisory.
+
 ### Read pixels when needed
 
 The default reads complete supported headers, TREs (including overflow),
@@ -429,12 +494,14 @@ Supply positive finite integer `double` values when explicit caps are needed.
 These are limits, not preallocations or guarantees of available memory.
 
 `MaxBytes` bounds retained metadata plus selected encoded image payloads in
-the initial read. Skipped image payloads do not count. For later file methods,
-it bounds the newly requested encoded payloads; for a segment method, that
-segment's payload. Small header rechecks are additional I/O. `MaxPixels`
+the initial read. Skipped image payloads do not count. For later file methods
+it bounds the newly requested encoded payloads. For `image.read()` it covers
+the segment's payload. Small header rechecks are additional I/O. `MaxPixels`
 counts all retained image samples after a file-level read, including each
-band and frame; a segment-level read counts only that segment. Initial
-budgets carry forward; method options override them for that operation.
+band and frame. An image read counts only that segment. A
+[region read](#read-a-region-or-overview) counts the encoded bytes fetched
+and samples returned for that request. Initial budgets carry forward and
+method options override them for that operation.
 
 `MIECollection.read` reads eagerly through the same segment reader, without
 buffering entire source files. Its `MaxBytes`, `MaxPixels` and `MaxFiles`

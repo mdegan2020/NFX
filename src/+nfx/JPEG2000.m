@@ -121,14 +121,9 @@ classdef JPEG2000
                 status.message = 'A compressed image needs one final original J2KLRA record.';
                 return
             end
-            [layers, valid, child] = nfx.J2KLRA.deserialize(records(selected).payload);
-            if ~valid || ~any(layers.orig == [0 2])
-                status.code = 'UnsupportedFeature';
-                status.message = ['Only original NPJE/EPJE layer metadata is supported. ' child.message];
-                return
-            end
-            profile = 'NPJE';
-            if layers.orig == 2, profile = 'EPJE'; end
+            payload = records(selected).payload;
+            [profile, valid, status] = readJPEG2000Profile(entry, payload, numel(data));
+            if ~valid, return; end
             % The existing host-only codestream inspector reports exceptions.
             % Translate them at this codec boundary, outside native parsing.
             try
@@ -144,17 +139,9 @@ classdef JPEG2000
                 status.message = 'JPEG2000 geometry disagrees with the image subheader.';
                 return
             end
-            [payload, comrat, valid] = jpeg2000Metadata( ...
-                profile, layout.bands, samples, numel(data));
-            if ~valid || ~isequal(payload, records(selected).payload) || ...
-                    ~strcmp(comrat, layout.comrat)
-                status.code = 'MalformedFile';
-                status.message = 'Stored J2KLRA or COMRAT disagrees with the codestream.';
-                return
-            end
             obj = nfx.JPEG2000(); obj.codestream = data;
             obj.profile = profile; obj.info = info;
-            obj.j2klra = payload; obj.comrat = comrat;
+            obj.j2klra = payload; obj.comrat = layout.comrat;
             ok = true;
         end
 

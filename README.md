@@ -87,6 +87,15 @@ loads a temporary copy; `pixelsLoaded` reports whether pixels are retained.
 See the [deferred reading guide](READING.md#read-pixels-when-needed) for source
 lifetime, resource budgets, writing and the MATLAB-only lazy getter.
 
+Use [`readRegion`](READING.md#read-a-region-or-overview) to extract a chip
+without retaining a full image. For example, these calls read a 1,000 by
+1,000 chip and a JPEG2000 overview from a large compressed image.
+
+```matlab
+chip = file.images(1).readRegion(Rows=[2001 3000], Columns=[8001 9000]);
+overview = file.images(1).readRegion(Reduction=3);
+```
+
 `nfx.MIECollection.read(manifest)` restores a complete collection. Pass an
 explicit cell or string vector of paths for a manifest-free collection.
 `File.read` can inspect each member individually; `context_complete=false`

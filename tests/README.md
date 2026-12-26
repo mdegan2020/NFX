@@ -23,6 +23,8 @@ independent reference corpus and reproducible public API benchmarks.
 | `NativeWaveletTest` | Mixed NPJE/EPJE segment reads, edge tiles, budgets, failure order and exact snapshots. Pass `NativeReader=true, OpenJPEG=encoder`. |
 | `LosslessJPEGTest` | C5 SOF3, all 15 precisions and seven predictors, RGB, restart markers, point transforms, malformed data, deferred reads and exact rewrites |
 | `MaskedJPEGTest` | M5 block and pad masks, omitted first or all blocks, pad codes and justification, native parallel errors and unchanged snapshots |
+| `ImageRegionTest` | NC, C5 and M5 chips, source checks, frame and band order, mask offsets, byte and sample budgets, sequential scans, and failure atomicity |
+| `WaveletRegionTest` | NPJE and EPJE chips from deferred images and snapshots, TLM offsets, reductions 0 through 5, partial tiles and per-backend parity. Pass `OpenJPEG=encoder` for the fixtures. |
 | `ReaderMetadataTest`, `FileReadTest` | Complete native file reads, raw snapshots, overflow ownership, continuation groups, independent edits, resource limits and I/O failures |
 | `UnknownTRETest` | Opaque snapshots, owner/area preservation, wrappers, overflow, removal, incomplete semantic reports and independent DES invariants |
 | `AdditionalTRETest` | Independent bytes for nine extensions, polygon topology, quality/cloud relationships, engineering types, XML CRC, SECURA envelope limits and file round trips |

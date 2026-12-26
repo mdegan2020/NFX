@@ -45,6 +45,7 @@ function checkOne(path, ref, folder, backend)
         offset = offset + header.li(k);
     end
 
+    deferred = file.images;
     [selected, ok, status] = file.readSegment(count);
     assert(ok, 'oracle:Selection', '%s, %s', path, status.message);
     assert(isequal([selected.images.pixelsLoaded], (1:count) == count));
@@ -55,12 +56,24 @@ function checkOne(path, ref, folder, backend)
         all([file.images.pixelsLoaded]), 'oracle:Read', '%s, %s', path, status.message);
     for k = 1:count
         checkImage(file.images(k), ref.images(k));
+        checkRegion(deferred(k), file.images(k));
     end
     output = [tempname(folder) '.ntf'];
     file.write(output);
     assert(strcmp(readerDigest(output), ref.sha256), ...
         'oracle:Rewrite', 'Rewriting %s changed its bytes.', path);
     delete(output);
+end
+
+function checkRegion(image, loaded)
+    pixels = loaded.data;
+    rows = [max(1, size(pixels, 1) - 16) size(pixels, 1)];
+    cols = [max(1, size(pixels, 2) - 22) size(pixels, 2)];
+    expected = pixels(rows(1):end, cols(1):end, :, :);
+    [chip, ok, s] = image.readRegion(Rows=rows, Columns=cols, MaxPixels=numel(expected));
+    assert(ok && ~s.pixels_complete && ~image.pixelsLoaded && ...
+        isa(chip, class(expected)) && isequal(chip, expected), ...
+        'oracle:Region', 'Region mismatch for %s, %s', image.header.iid1, s.message);
 end
 
 function checkImage(image, ref)

@@ -48,6 +48,17 @@ std::size_t product(std::size_t a, std::size_t b);
 std::size_t sum(std::size_t a, std::size_t b);
 std::size_t blocks(std::size_t extent, std::size_t width);
 
+struct Region {
+    std::size_t row = 0, column = 0, rows = 0, columns = 0;
+    std::size_t reduction = 0;
+    // Coordinates here are zero-based in the reduced grid. An all-zero
+    // region means the full, unreduced image. MATLAB translates inclusive
+    // source ranges by projecting the first and last cells onto that grid.
+    Region resolve(const Shape& source, bool wavelet = false) const;
+    Region overlap(const Region& block) const;
+    Shape shape(const Shape& source) const;
+};
+
 // Preflight the entire layout and budget before allocating storage.
 // Samples in Output are column-major in row, column, band, frame order.
 Shape plan_nc(Bytes input, const Layout& layout, std::size_t max_samples);
@@ -66,21 +77,26 @@ struct JPEGIndex {
     std::size_t count;
     std::size_t data_offset = 0;
     std::size_t fill = 0;
+    const bool* has_pad = nullptr; // Optional TMR flags, one per block.
 };
 Shape plan_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
-                std::size_t max_samples);
+                std::size_t max_samples, Region region = {});
 void decode_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
-                 std::size_t max_samples, Output output, std::size_t threads = 1);
+                 std::size_t max_samples, Output output, std::size_t threads = 1,
+                 Region region = {});
 
-// Zero-origin, unsigned full-resolution JPEG 2000. Profile and TRE
+// Zero-origin, unsigned JPEG 2000. Profile and TRE
 // constraints are enforced by the NITF layer. The decoder checks SIZ,
 // component geometry, output bounds and the aggregate allocation limit.
+// The plan returns the full SIZ shape. The sample limit applies to the
+// resolved region, whose shape determines output storage.
 struct WaveletJob {
     Bytes input;
     Shape shape;
     Output output;
+    Region region{};
 };
-Shape plan_wavelet(Bytes input, std::size_t max_samples);
+Shape plan_wavelet(Bytes input, std::size_t max_samples, Region region = {});
 void decode_wavelets(const WaveletJob* jobs, std::size_t count,
                      std::size_t max_samples, std::size_t threads);
 

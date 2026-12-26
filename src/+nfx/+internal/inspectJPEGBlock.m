@@ -1,8 +1,9 @@
-function [scan, last] = inspectJPEGBlock(data, first, info, index, requireApp)
+function [scan, last] = inspectJPEGBlock(data, first, info, index, requireApp, appOnly)
     %inspectJPEGBlock - Bound one SOI..EOI frame before calling either decoder
     % NITF APP6 is required immediately after the first stored SOI. Read
     % length-delimited marker segments before looking for entropy markers.
-    check(first + 1 <= numel(data) && data(first) == 255 && ...
+    available(first + 1 <= numel(data));
+    check(data(first) == 255 && ...
         data(first + 1) == 216, 'Missing lossless JPEG SOI.');
     pos = first + 2;
     ids = [];
@@ -11,16 +12,18 @@ function [scan, last] = inspectJPEGBlock(data, first, info, index, requireApp)
         'point', 0, 'dc', {{}}, 'intervals', zeros(2, 0));
     app = false;
     while true
-        check(pos < numel(data) && data(pos) == 255, 'Missing JPEG marker.');
+        available(pos < numel(data));
+        check(data(pos) == 255, 'Missing JPEG marker.');
         while pos < numel(data) && data(pos + 1) == 255, pos = pos + 1; end
-        check(pos + 3 <= numel(data), 'Truncated JPEG marker.');
+        available(pos + 3 <= numel(data));
         marker = data(pos + 1);
         if requireApp && ~app
             check(pos == first + 2 && marker == 230, ...
                 'The first JPEG block must begin with SOI and NITF APP6.');
         end
         len = word(data, pos + 2);
-        check(len >= 2 && pos + 1 + len <= numel(data), 'Invalid JPEG marker length.');
+        check(len >= 2, 'Invalid JPEG marker length.');
+        available(pos + 1 + len <= numel(data));
         raw = double(data(pos + 4:pos + 1 + len));
         pos = pos + 2 + len;
         switch marker
@@ -38,6 +41,10 @@ function [scan, last] = inspectJPEGBlock(data, first, info, index, requireApp)
                     isequal(raw(20:23), [1 1 0 0]), ...
                     'Lossless JPEG APP6 disagrees with the image layout or process.');
                 app = true;
+                if nargin > 5 && appOnly
+                    last = pos - 1;
+                    return
+                end
             case 195 % SOF3
                 check(isempty(ids) && numel(raw) == 6 + 3 * info.bands && ...
                     raw(1) == info.precision && raw(6) == info.bands, ...
@@ -111,7 +118,7 @@ function [ranges, last] = entropy(data, first, scan, bands)
     step = scan.restart;
     if step == 0, step = count; end
     n = ceil(count / step);
-    check(count * bands <= 8 * (numel(data) - first + 1), 'Truncated JPEG scan.');
+    available(count * bands <= 8 * (numel(data) - first + 1));
     ranges = zeros(2, n);
     start = first; pos = first; k = 1;
     chunk = min(65536, max(256, 2 * count * bands));
@@ -123,7 +130,7 @@ function [ranges, last] = entropy(data, first, scan, bands)
             if at < start, continue; end
             tail = at + 1;
             while tail <= numel(data) && data(tail) == 255, tail = tail + 1; end
-            check(tail <= numel(data), 'Truncated JPEG entropy marker.');
+            available(tail <= numel(data));
             need = min(step, count - (k - 1) * step);
             check((at - start) * 8 >= need * bands, 'Short JPEG restart interval.');
             ranges(:, k) = [start; at - 1];
@@ -137,7 +144,11 @@ function [ranges, last] = entropy(data, first, scan, bands)
         end
         pos = max(stop + 1, start);
     end
-    error('nfx:JPEGFormat', 'Missing lossless JPEG EOI.');
+    available(false);
+end
+
+function available(ok)
+    if ~ok, error('nfx:JPEGTruncated', 'Truncated lossless JPEG block.'); end
 end
 
 function check(ok, message)

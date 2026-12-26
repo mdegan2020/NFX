@@ -83,32 +83,51 @@ OPJ_OFF_T skip(OPJ_OFF_T offset, void* ctx) noexcept {
 
 template<class T>
 void copy_tile(const Shape& h, std::size_t row, std::size_t column, const opj_image_t& image,
-               T* target) {
+               T* target, Region area) {
     const auto height = std::min(tile_width, h.rows - row);
     const auto width = std::min(tile_width, h.columns - column);
     check(image.y0 == row && image.x0 == column && image.y1 == row + height &&
           image.x1 == column + width && image.numcomps == h.bands,
           "JPEG2000 tile coordinates disagree with the grid.");
+    const auto scale = std::size_t{1} << area.reduction;
+    const Region tile{row / scale, column / scale, blocks(height, scale), blocks(width, scale)};
+    const auto chip = area.overlap(tile);
+    check(chip.rows > 0, "Unexpected tile outside JPEG2000 region.");
     for (std::size_t b = 0; b < h.bands; ++b) {
         const auto& c = image.comps[b];
-        check(c.data && c.w == width && c.h == height && c.x0 == column &&
-              c.y0 == row && c.prec == h.precision && !c.sgnd && c.dx == 1 && c.dy == 1,
-              "Unexpected decoded JPEG2000 tile geometry.");
+        check(c.data && c.w == tile.columns && c.h == tile.rows && c.x0 == column &&
+              c.y0 == row && c.prec == h.precision && c.factor == area.reduction &&
+              !c.sgnd && c.dx == 1 && c.dy == 1, "Unexpected decoded JPEG2000 tile geometry.");
         // Transpose small rectangles from row-major int32 to MATLAB planes.
-        auto* output = target + (b * h.columns + column) * h.rows + row;
-        for (std::size_t x0 = 0; x0 < width; x0 += 32) {
-            const auto last = std::min(width, x0 + 32);
-            for (std::size_t y = 0; y < height; ++y) {
-                const auto* input = c.data + y * width;
+        auto* output = target + (b * area.columns + chip.column - area.column) * area.rows +
+                       (chip.row - area.row);
+        const auto* src = c.data + (chip.row - tile.row) * tile.columns +
+                          (chip.column - tile.column);
+        for (std::size_t x0 = 0; x0 < chip.columns; x0 += 32) {
+            const auto last = std::min(chip.columns, x0 + 32);
+            for (std::size_t y = 0; y < chip.rows; ++y) {
+                const auto* input = src + y * tile.columns;
                 for (std::size_t x = x0; x < last; ++x)
-                    output[x * h.rows + y] = static_cast<T>(input[x]);
+                    output[x * area.rows + y] = static_cast<T>(input[x]);
             }
         }
     }
 }
 
+struct Tiles {
+    std::size_t first_row, first_column, rows, columns;
+    std::size_t count() const { return rows * columns; }
+};
+Tiles tiles_for(const WaveletJob& job) {
+    const auto area = job.region.resolve(job.shape, true);
+    const auto span = tile_width >> area.reduction;
+    const auto y = area.row / span, x = area.column / span;
+    return {y, x, blocks(area.row + area.rows, span) - y,
+            blocks(area.column + area.columns, span) - x};
+}
+
 std::size_t tile_count(const WaveletJob& job) {
-    return blocks(job.shape.rows, tile_width) * blocks(job.shape.columns, tile_width);
+    return tiles_for(job).count();
 }
 
 // Worker-local OpenJPEG state. The stream borrows its immutable source for
@@ -134,6 +153,7 @@ public:
         opj_set_info_handler(codec.get(), nullptr, nullptr);
         opj_dparameters_t params;
         opj_set_default_decoder_parameters(&params);
+        params.cp_reduce = static_cast<OPJ_UINT32>(job.region.reduction);
         in.require(opj_setup_decoder(codec.get(), &params));
         in.require(opj_decoder_set_strict_mode(codec.get(), OPJ_TRUE));
         if (opj_has_thread_support() &&
@@ -152,14 +172,17 @@ public:
     void read(std::size_t k) {
         const auto& h = job.shape;
         const auto across = blocks(h.columns, tile_width);
+        const auto tiles = tiles_for(job);
+        const auto area = job.region.resolve(h, true);
+        k = (tiles.first_row + k / tiles.columns) * across + tiles.first_column + k % tiles.columns;
         in.require(opj_get_decoded_tile(codec.get(), stream.get(), image.get(),
                                         static_cast<OPJ_UINT32>(k)));
         const auto y = k / across * tile_width;
         const auto x = k % across * tile_width;
         if (h.precision == 8)
-            copy_tile(h, y, x, *image, static_cast<std::uint8_t*>(job.output.data));
+            copy_tile(h, y, x, *image, static_cast<std::uint8_t*>(job.output.data), area);
         else
-            copy_tile(h, y, x, *image, static_cast<std::uint16_t*>(job.output.data));
+            copy_tile(h, y, x, *image, static_cast<std::uint16_t*>(job.output.data), area);
         for (std::size_t b = 0; b < h.bands; ++b) {
             opj_image_data_free(image->comps[b].data);
             image->comps[b].data = nullptr;
@@ -190,7 +213,9 @@ bool distribute_tiles(const WaveletJob* jobs, std::size_t count, std::size_t bud
     std::size_t total = 0;
     for (std::size_t k = 0; k < count; ++k) {
         const auto tiles = tile_count(jobs[k]);
-        if (jobs[k].shape.bands > 1 || tiles > 1024) return false;
+        const auto& h = jobs[k].shape;
+        if (h.bands > 1 || blocks(h.rows, tile_width) * blocks(h.columns, tile_width) > 1024)
+            return false;
         ends[k] = total = sum(total, tiles);
     }
     if (total / budget < 2) return false;
@@ -222,7 +247,7 @@ bool distribute_tiles(const WaveletJob* jobs, std::size_t count, std::size_t bud
 }
 } // namespace
 
-Shape plan_wavelet(Bytes input, std::size_t limit) {
+Shape plan_wavelet(Bytes input, std::size_t limit, Region region) {
     // Validate all SIZ bounds and component descriptions before OpenJPEG
     // allocates its per-tile and per-component state.
     if (!limit || !input.data) throw Error(ErrorCode::invalid, "Missing image or sample limit.");
@@ -233,7 +258,9 @@ Shape plan_wavelet(Bytes input, std::size_t limit) {
     check(bands && bands <= 16384 && word(p + 4) == 38 + bands * 3, "Invalid JPEG2000 SIZ length.");
     const auto components = input.subspan(42, 3 * bands);
     Shape h{number(p + 12), number(p + 8), bands, 1, components.data[0] + 1u};
-    check(h.columns >= 32 && h.rows >= 32 && h.columns <= 99999999 && h.rows <= 99999999 &&
+    // A temporary region stream may consist solely of a narrow edge tile.
+    const unsigned minimum = region.rows ? 1 : 32;
+    check(h.columns >= minimum && h.rows >= minimum && h.columns <= 99999999 && h.rows <= 99999999 &&
           !number(p + 16) && !number(p + 20) && number(p + 24) == tile_width &&
           number(p + 28) == tile_width && !number(p + 32) && !number(p + 36) &&
           product(blocks(h.columns, tile_width), blocks(h.rows, tile_width)) <= 65535,
@@ -244,8 +271,9 @@ Shape plan_wavelet(Bytes input, std::size_t limit) {
         check(c[0] == h.precision - 1 && c[1] == 1 && c[2] == 1,
               "JPEG2000 components differ in precision or sampling.");
     }
-    if (h.samples() > limit) throw Error(ErrorCode::limit, "Decoded samples exceed MaxPixels.");
-    h.bytes();
+    const auto output = region.resolve(h, true).shape(h);
+    if (output.samples() > limit) throw Error(ErrorCode::limit, "Decoded samples exceed MaxPixels.");
+    output.bytes();
     // Even an empty packet needs a header bit. Every tile has 20 layers
     // and six resolutions, with PLT lengths present for all components.
     const auto tiles = product(blocks(h.rows, tile_width), blocks(h.columns, tile_width));
@@ -261,12 +289,13 @@ void decode_wavelets(const WaveletJob* jobs, std::size_t count, std::size_t limi
         try {
             const auto& j = jobs[k];
             if (!limit) throw Error(ErrorCode::limit, "JPEG2000 batch exceeds MaxPixels.");
-            const auto expected = plan_wavelet(j.input, limit);
+            const auto expected = plan_wavelet(j.input, limit, j.region);
             check(expected.rows == j.shape.rows && expected.columns == j.shape.columns &&
                   expected.bands == j.shape.bands && expected.frames == j.shape.frames &&
                   expected.precision == j.shape.precision, "Wrong JPEG2000 destination shape.");
-            expected.validate(j.output);
-            limit -= expected.samples();
+            const auto shape = j.region.resolve(expected, true).shape(expected);
+            shape.validate(j.output);
+            limit -= shape.samples();
         } catch (Error& e) {
             e.job = k + 1;
             throw;
@@ -283,7 +312,8 @@ void decode_wavelets(const WaveletJob* jobs, std::size_t count, std::size_t limi
             const auto k = first + i;
             for_member(k, [&] {
                 TileDecoder decoder(jobs[k], budget / active + (i < budget % active));
-                for (std::size_t t = 0; t < tile_count(jobs[k]); ++t) decoder.read(t);
+                const auto tiles = tile_count(jobs[k]);
+                for (std::size_t t = 0; t < tiles; ++t) decoder.read(t);
                 decoder.finish();
             });
         });

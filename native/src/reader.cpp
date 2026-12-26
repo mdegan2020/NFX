@@ -50,6 +50,33 @@ void Shape::validate(Output output) const {
         throw Error(ErrorCode::invalid, "Incorrect output size or alignment.");
 }
 
+Region Region::resolve(const Shape& h, bool wavelet) const {
+    if ((!wavelet && reduction) || reduction > 5)
+        throw Error(ErrorCode::unsupported, "Unsupported resolution reduction.");
+    const auto scale = std::size_t{1} << reduction;
+    const auto height = blocks(h.rows, scale);
+    const auto width = blocks(h.columns, scale);
+    if (!row && !column && !rows && !columns && !reduction)
+        return {0, 0, height, width, 0};
+    if (!rows || !columns || row >= height || column >= width ||
+        rows > height - row || columns > width - column)
+        throw Error(ErrorCode::invalid, "Invalid image region.");
+    return *this;
+}
+
+Shape Region::shape(const Shape& h) const {
+    return {rows, columns, h.bands, h.frames, h.precision};
+}
+
+Region Region::overlap(const Region& block) const {
+    const auto y = std::max(row, block.row);
+    const auto x = std::max(column, block.column);
+    const auto bottom = std::min(sum(row, rows), sum(block.row, block.rows));
+    const auto right = std::min(sum(column, columns), sum(block.column, block.columns));
+    if (y >= bottom || x >= right) return {};
+    return {y, x, bottom - y, right - x};
+}
+
 Shape plan_nc(Bytes input, const Layout& h, std::size_t max_samples) {
     if (!input.data || !max_samples)
         throw Error(ErrorCode::invalid, "Missing NC input or sample budget.");

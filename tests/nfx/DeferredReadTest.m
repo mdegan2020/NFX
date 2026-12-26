@@ -209,6 +209,10 @@ classdef DeferredReadTest < NfxTest
             end
             [file, ok, status] = nfx.File.read(filename);
             t.assertTrue(ok, status.message); t.verifyFalse(status.metadata_complete);
+            [chip, ok, status] = file.images.readRegion(Rows=[1 1], Columns=[1 1]);
+            t.assertTrue(ok, status.message); t.verifyFalse(status.metadata_complete);
+            t.verifyEqual(chip, image.data(1, 1, :, :));
+            t.verifyFalse(status.pixels_complete);
             [loaded, ok, status] = file.images.read();
             t.assertTrue(ok, status.message); t.verifyFalse(status.metadata_complete);
             t.verifyTrue(loaded.pixelsLoaded);

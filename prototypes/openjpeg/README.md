@@ -185,6 +185,13 @@ absent. A broken binary or failed MEX decode is reported without silently
 retrying another backend. Standalone `decode` validates the supported NPJE
 or EPJE structure and automatically identifies its progression order.
 
+Rebuild with `buildOpenJPEGMex()` for
+[`ImageSegment.readRegion`](../../READING.md#read-a-region-or-overview).
+The adapter uses OpenJPEG's resolution and decode-area controls in memory.
+Older builds still support full-image reads. For a region, automatic
+selection skips adapters without the new operation. Explicit `'mex'` then
+returns `MissingDependency`.
+
 No source pixels are modified. Thread counts may affect performance differently
 by image and machine. Four threads are an example, not a required setting.
 MEX `metrics.temporary_bytes` is zero; it measures disk staging, not RAM.

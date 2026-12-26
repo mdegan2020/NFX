@@ -1,8 +1,9 @@
-function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels)
+function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels, area)
     %decodeJPEG2000 - Isolate MATLAB codec and temporary-file host services
     if nargin < 2, backend = 'auto'; end
     if nargin < 3, threads = 4; end
     if nargin < 4, maxPixels = flintmax; end
+    if nargin < 5, area = []; end
     pixels = zeros(0, 0, 'uint8'); ok = false;
     status = nfx.internal.readStatus(); status.scope = 'image';
     if ~nfx.internal.validJPEG2000Options(backend, threads) || ...
@@ -11,22 +12,35 @@ function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels
         status.message = 'Invalid JPEG2000 backend, Threads, or MaxPixels.';
         return
     end
-    backend = nfx.internal.waveletBackend(backend);
+    backend = nfx.internal.waveletBackend(backend, ~isempty(area));
     if strcmp(backend, 'native')
-        [pixels, ok, status] = nfx.internal.nativeRead('j2k', data, maxPixels, threads);
+        if isempty(area)
+            [pixels, ok, status] = nfx.internal.nativeRead('j2k', data, maxPixels, threads);
+        else
+            [pixels, ok, status] = nfx.internal.nativeRead('j2k', data, maxPixels, threads, area);
+        end
         return
     end
     if strcmp(backend, 'mex')
         try
             nfx.internal.requireOpenJPEGMex();
-            pixels = nfx.internal.openjpegMex('decode', data, maxPixels, threads);
+            if isempty(area)
+                pixels = nfx.internal.openjpegMex('decode', data, maxPixels, threads);
+            elseif nfx.internal.hasOpenJPEGRegions()
+                pixels = nfx.internal.openjpegMex('region', data, maxPixels, threads, area);
+            else
+                status.code = 'MissingDependency';
+                status.message = 'Run buildOpenJPEGMex to enable JPEG2000 regions.';
+                return
+            end
             ok = true;
         catch exception
             status.code = 'MalformedFile';
             if any(strcmp(exception.identifier, {'nfx:OpenJPEGMexMissing', ...
                     'nfx:OpenJPEGMexVersion', 'MATLAB:invalidMEXFile'}))
                 status.code = 'MissingDependency';
-            elseif strcmp(exception.identifier, 'nfx:OpenJPEGResourceLimit')
+            elseif strcmp(exception.identifier, 'nfx:OpenJPEGResourceLimit') || ...
+                    nfx.internal.isAllocationFailure(exception)
                 status.code = 'ResourceLimit';
             end
             status.message = ['JPEG2000 MEX decode failed: ' exception.message];
@@ -62,7 +76,12 @@ function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels
         previousWarning = warning('query', warningID);
         restoreWarning = onCleanup(@() warning(previousWarning));
         warning('error', warningID);
-        pixels = imread(filename);
+        if isempty(area)
+            pixels = imread(filename);
+        else
+            pixels = imread(filename, 'ReductionLevel', area(5), ...
+                'PixelRegion', {area(1:2), area(3:4)});
+        end
         clear restoreWarning
         clear removeTemporary
         ok = true;
@@ -73,6 +92,8 @@ function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels
         if contains(lower(exception.identifier), 'license') || ...
                 strcmp(exception.identifier, 'MATLAB:UndefinedFunction')
             status.code = 'MissingDependency';
+        elseif nfx.internal.isAllocationFailure(exception)
+            status.code = 'ResourceLimit';
         end
         status.message = ['JPEG2000 decode failed: ' exception.message];
     end

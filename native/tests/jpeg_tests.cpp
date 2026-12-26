@@ -94,6 +94,26 @@ void test(int precision, int bands, int predictor) {
             ? mask : plane[((r % 9) * 11 + (c % 11)) * bands + b];
         expect(values[i] == expected);
     }
+    // A crop spanning both stored blocks, missing corners and both edges.
+    Region area{7, 10, 8, 9};
+    auto sub = plan_jpeg(data, h, sparse, 8 * 9 * h.bands, area);
+    expect(sub.rows == 8 && sub.columns == 9 && sub.bands == h.bands);
+    std::vector<T> chip(sub.samples());
+    Output child{chip.data(), sub.bytes()};
+    decode_jpeg(data, h, sparse, sub.samples(), child, 4, area);
+    for (std::size_t i = 0; i < chip.size(); ++i) {
+        const auto y = i % 8, x = i / 8 % 9, b = i / 72;
+        expect(chip[i] == values[y + 7 + (x + 10 + 19 * b) * 15]);
+    }
+    fails([&] { plan_jpeg(data, h, sparse, sub.samples() - 1, area); });
+    fails([&] { plan_jpeg(data, h, sparse, 1000, {14, 18, 2, 1}); });
+    fails([&] { plan_jpeg(data, h, sparse, 1000, {0, 0, 1, 1, 1}); });
+    fails([&] { plan_jpeg(data, h, sparse, 1000, {1, 1, 1, ~std::size_t{0}}); });
+    fails([&] { decode_jpeg(data, h, sparse, 1000, output, 4, area); });
+    bool invalid[] = {true, false, false, false};
+    sparse.has_pad = invalid;
+    fails([&] { plan_jpeg(data, h, sparse, 1000, area); });
+    sparse.has_pad = nullptr;
     plan[0].offset = 1;
     fails([&] { plan_jpeg(data, h, sparse, 1000); });
     plan[0].offset = 0;
@@ -115,6 +135,11 @@ void test(int precision, int bands, int predictor) {
         masked[at] = 255;
         masked[at + 1] = 217;
     }
+    // Skipped blocks still require valid framing but no entropy decode.
+    std::vector<T> one(h.bands);
+    decode_jpeg(data, h, sparse, h.bands, {one.data(), h.bands * sizeof(T)}, 1,
+                {14, 18, 1, 1});
+    for (auto value : one) expect(value == mask);
     try {
         decode_jpeg(data, h, sparse, 1000, output, 4);
         throw std::runtime_error("Accepted incorrect entropy data.");

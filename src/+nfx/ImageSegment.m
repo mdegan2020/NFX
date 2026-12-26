@@ -16,6 +16,7 @@ classdef ImageSegment
     %       compress  - Capture an experimental lossless OpenJPEG encoding
     %       uncompress - Restore native uncompressed storage
     %       read      - Return a value retaining deferred source pixels
+    %       readRegion - Return a chip or a JPEG2000 resolution level
     %       padMask   - Identify omitted and padded pixels of an M5 image
     %
     %   ImageSegment properties:
@@ -1815,6 +1816,43 @@ classdef ImageSegment
             if ~ok && isnan(status.offset)
                 status.offset = source.entry.location.dataOffset;
             end
+        end
+        function [values, ok, status] = readRegion(obj, options)
+            %READREGION - Return a chip or a JPEG2000 resolution level
+            %   PIXELS = READREGION(OBJ,Rows=[R1 R2],Columns=[C1 C2]) reads
+            %   all bands and frames within inclusive, one-based source
+            %   coordinates. Omitted ranges cover the whole dimension.
+            %
+            %   PIXELS = READREGION(OBJ,Reduction=L) decodes JPEG2000 at
+            %   resolution 1/2^L. L defaults to zero. At levels 1 to 5,
+            %   each range endpoint maps to ceil(endpoint / 2^L).
+            %
+            %   [PIXELS, OK, STATUS] reports errors with empty PIXELS.
+            %   This host method leaves the original pixel state unchanged.
+            %   The decoder and budget options match READ. MaxPixels counts
+            %   returned samples across all bands and frames.
+            %
+            %   See also read, pixelsLoaded, nfx.File.readSegment
+            arguments
+                obj (1,1) nfx.ImageSegment
+                options.Rows
+                options.Columns
+                options.Reduction = 0
+                options.MaxPixels = obj.source.maxPixels
+                options.MaxBytes = obj.source.maxBytes
+                options.MemoryWarningBytes = obj.source.memoryWarningBytes
+                options.Backend
+                options.Threads
+                options.JPEG2000Backend
+                options.JPEG2000Threads
+            end
+            [values, ok, status] = readImageRegion(obj.source, obj.pixels, ...
+                obj.compressed, options);
+            coverage = unknownTREReport(obj.store.records);
+            coverage = mergeReport(coverage, ...
+                securityDocumentReport(obj.store.records, ''), '');
+            status.metadata_complete = nfx.internal.metadataComplete(coverage);
+            status.pixels_complete = obj.pixelsLoaded;
         end
         function disp(obj)
             %DISP - Display image summaries without triggering pixel reads

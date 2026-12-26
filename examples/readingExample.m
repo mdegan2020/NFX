@@ -26,6 +26,14 @@ function [original, edited] = readingExample(folder)
     [original, ok, status] = nfx.File.read( ...
         fullfile(folder, 'reader-source.ntf'));
     assert(ok, status.message);
+
+    % Read an independent chip using inclusive source coordinates.
+    [chip, ok, status] = original.images(1).readRegion( ...
+        Rows=[2 4], Columns=[3 5]);
+    assert(ok, status.message);
+    assert(isequal(chip, image.data(2:4, 3:5)));
+    assert(~original.images(1).pixelsLoaded);
+
     original.write(fullfile(folder, 'reader-copy.ntf'));
 
     % A decoded TRE is independent until its edited snapshot is attached.

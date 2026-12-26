@@ -255,7 +255,8 @@ mxArray* encode(const mxArray* data, const std::string& profile, int threads,
     std::memcpy(mxGetUint8s(result.get()), buffer.output.data(), buffer.output.size());
     return result.release();
 }
-mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& allocator) {
+mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& allocator,
+                const mxArray* region = nullptr) {
     require(mxIsUint8(data) && !mxIsComplex(data) && !mxIsSparse(data) &&
         mxGetNumberOfDimensions(data) == 2 && mxGetM(data) == 1 &&
         mxGetNumberOfElements(data) >= 4, "Expected a uint8 row codestream.");
@@ -267,6 +268,18 @@ mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& all
     Codec codec(opj_create_decompress(OPJ_CODEC_J2K), opj_destroy_codec);
     handlers(codec.get(), messages);
     opj_dparameters_t p; opj_set_default_decoder_parameters(&p);
+    const double* bounds = nullptr;
+    if (region) {
+        require(mxIsDouble(region) && !mxIsComplex(region) && !mxIsSparse(region) &&
+            mxGetNumberOfDimensions(region) == 2 && mxGetM(region) == 1 && mxGetN(region) == 5,
+            "Expected a region of four inclusive endpoints and a reduction level.");
+        bounds = mxGetDoubles(region);
+        for (int k = 0; k < 5; ++k)
+            require(bounds[k] >= (k == 4 ? 0 : 1) && bounds[k] <= (k == 4 ? 5 : INT32_MAX) &&
+                bounds[k] == std::floor(bounds[k]), "Invalid region value.");
+        require(bounds[0] <= bounds[1] && bounds[2] <= bounds[3], "Reversed bounds.");
+        p.cp_reduce = static_cast<OPJ_UINT32>(bounds[4]);
+    }
     check(opj_setup_decoder(codec.get(), &p), messages);
     check(opj_decoder_set_strict_mode(codec.get(), OPJ_TRUE), messages);
     setThreads(codec.get(), threads);
@@ -275,10 +288,23 @@ mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& all
     const bool headerRead = opj_read_header(stream.get(), codec.get(), &raw);
     Image image(raw, opj_image_destroy);
     check(headerRead && image != nullptr, messages);
-    require(image->x0 == 0 && image->y0 == 0 && image->x1 >= 32 &&
-        image->y1 >= 32 && image->numcomps >= 1 && image->numcomps <= 16384,
+    const unsigned minimum = region ? 1 : 32;
+    require(image->x0 == 0 && image->y0 == 0 && image->x1 >= minimum &&
+        image->y1 >= minimum && image->x1 <= INT32_MAX && image->y1 <= INT32_MAX &&
+        image->numcomps >= 1 && image->numcomps <= 16384 && image->comps,
         "Unsupported image geometry.");
-    const size_t rows = image->y1, cols = image->x1, bands = image->numcomps;
+    const size_t scale = size_t{1} << p.cp_reduce;
+    const size_t height = (image->y1 + scale - 1) / scale;
+    const size_t width = (image->x1 + scale - 1) / scale;
+    const size_t bands = image->numcomps;
+    size_t top = 0, left = 0, rows = height, cols = width;
+    if (bounds) {
+        require(bounds[1] <= height && bounds[3] <= width, "Region is outside the image.");
+        top = static_cast<size_t>(bounds[0]) - 1;
+        left = static_cast<size_t>(bounds[2]) - 1;
+        rows = static_cast<size_t>(bounds[1]) - top;
+        cols = static_cast<size_t>(bounds[3]) - left;
+    }
     const size_t samples = product(product(rows, cols), bands);
     if (samples > static_cast<size_t>(maximum))
         throw Failure("nfx:OpenJPEGResourceLimit", "Decoded samples exceed MaxPixels.");
@@ -288,13 +314,23 @@ mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& all
     for (size_t band = 0; band < bands; ++band) {
         const auto& c = image->comps[band];
         require(c.dx == 1 && c.dy == 1 && c.x0 == 0 && c.y0 == 0 &&
-            c.w == cols && c.h == rows && c.prec == precision && c.sgnd == 0,
+            c.w == width && c.h == height && c.prec == precision && c.sgnd == 0,
             "Expected unsigned components with matching geometry.");
+    }
+    if (region) {
+        check(opj_set_decode_area(codec.get(), image.get(),
+              static_cast<OPJ_INT32>(left * scale), static_cast<OPJ_INT32>(top * scale),
+              static_cast<OPJ_INT32>(std::min<size_t>(image->x1, (left + cols) * scale)),
+              static_cast<OPJ_INT32>(std::min<size_t>(image->y1, (top + rows) * scale))), messages);
     }
     check(opj_decode(codec.get(), stream.get(), image.get()), messages);
     check(opj_end_decompress(codec.get(), stream.get()), messages);
-    for (size_t band = 0; band < bands; ++band)
-        check(image->comps[band].data != nullptr, messages);
+    check(image->numcomps == bands && image->comps, messages);
+    for (size_t band = 0; band < bands; ++band) {
+        const auto& c = image->comps[band];
+        check(c.data && c.w == cols && c.h == rows && c.factor == p.cp_reduce &&
+              c.x0 == left * scale && c.y0 == top * scale, messages);
+    }
     stream.reset(); codec.reset();
     auto result = allocator.create(rows, cols, bands, precision);
     if (precision == 8) toMatlab(mxGetUint8s(result.get()), image.get(), rows, cols);
@@ -307,6 +343,15 @@ mxArray* dispatch(int inputs, const mxArray* arguments[], Allocator& allocator) 
     if (operation == "info") {
         require(inputs == 1, "info takes no additional inputs.");
         return mxCreateString(opj_version());
+    }
+    if (operation == "regions") {
+        require(inputs == 1, "regions takes no additional inputs.");
+        return mxCreateLogicalScalar(true);
+    }
+    if (operation == "region") {
+        require(inputs == 5, "region requires data, MaxPixels, Threads and bounds.");
+        return decode(arguments[1], integer(arguments[2], 9007199254740992.0),
+                      static_cast<int>(integer(arguments[3], INT32_MAX)), allocator, arguments[4]);
     }
     require(inputs == 4, "encode/decode require data, profile/MaxPixels, Threads.");
     const int threads = static_cast<int>(integer(arguments[3], INT32_MAX));

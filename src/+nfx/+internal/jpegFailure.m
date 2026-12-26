@@ -3,8 +3,7 @@ function status = jpegFailure(status, exception)
     status.code = 'MalformedFile'; status.pixels_complete = false;
     if strcmp(exception.identifier, 'nfx:JPEGUnsupported')
         status.code = 'UnsupportedFeature';
-    elseif contains(exception.identifier, 'nomem', IgnoreCase=true) || ...
-            contains(exception.identifier, 'sizeLimit', IgnoreCase=true)
+    elseif nfx.internal.isAllocationFailure(exception)
         status.code = 'ResourceLimit';
     end
     status.message = exception.message;

@@ -134,6 +134,26 @@ void test() {
     decode_wavelets(pair, 2, total, 4);
     verify(shape, p);
     verify(shape, q);
+    for (std::size_t level = 0; level <= 5; ++level) {
+        const auto scale = std::size_t{1} << level;
+        Region all{0, 0, blocks(shape.rows, scale), blocks(shape.columns, scale), level};
+        auto full = all.shape(shape);
+        std::vector<std::uint16_t> expected(full.samples());
+        WaveletJob reference{bytes, shape, {expected.data(), full.bytes()}, all};
+        decode_wavelets(&reference, 1, full.samples(), 1);
+        Region region{1, 1024 / scale - 1, full.rows - 1, full.columns - 1024 / scale + 1, level};
+        const auto sub = region.shape(shape);
+        std::vector<std::uint16_t> chip(sub.samples());
+        WaveletJob job{bytes, shape, {chip.data(), sub.bytes()}, region};
+        decode_wavelets(&job, 1, sub.samples(), 2);
+        for (std::size_t i = 0; i < chip.size(); ++i)
+            expect(chip[i] == expected[1 + i % sub.rows + (region.column + i / sub.rows) * full.rows]);
+        fails(1, [&] { decode_wavelets(&job, 1, sub.samples() - 1, 2); });
+        ++job.region.columns;
+        fails(1, [&] { decode_wavelets(&job, 1, full.samples(), 2); });
+    }
+    fails(0, [&] { plan_wavelet(bytes, total, {0, 0, 1, 1, 6}); });
+    fails(0, [&] { plan_wavelet(bytes, total, {0, 1, 1, 0}); });
     auto broken = d;
     broken[45] = 0;
     pair[1].input = {broken.data(), broken.size()};

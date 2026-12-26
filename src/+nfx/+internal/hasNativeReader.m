@@ -4,7 +4,7 @@ function available = hasNativeReader()
     available = ~isempty(location) && exist(location, 'file') == 3;
     if ~available, return; end
     try
-        available = strcmp(nfx.internal.readerMex('info'), 'nfx-reader/4');
+        available = strcmp(nfx.internal.readerMex('info'), 'nfx-reader/5');
     catch
         % An unloadable or obsolete binary cannot serve the current ABI.
         available = false;

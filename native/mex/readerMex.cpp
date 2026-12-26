@@ -40,6 +40,15 @@ nfx::Bytes bytes(const mxArray* value) {
     return {mxGetUint8s(value), mxGetN(value)};
 }
 
+nfx::Region region(const mxArray* value) {
+    const auto* p = numbers(value, 5);
+    const auto top = integer(p[0]), bottom = integer(p[1]);
+    const auto left = integer(p[2]), right = integer(p[3]);
+    require(top <= bottom && left <= right, "Reversed image region.");
+    return {top - 1, left - 1, bottom - top + 1, right - left + 1,
+            p[4] == 0 ? 0 : integer(p[4], 5)};
+}
+
 nfx::Layout layout(const mxArray* value) {
     const auto* h = numbers(value, 8);
     return {integer(h[0], 99999999), integer(h[1], 99999999), integer(h[2], 99999),
@@ -76,8 +85,10 @@ nfx::Output output(mxArray* value) {
     return {mxGetData(value), nfx::product(mxGetNumberOfElements(value), mxGetElementSize(value))};
 }
 
-void wavelet(const mxArray* input, std::size_t limit, std::size_t threads, mxArray*& result) {
+void wavelet(const mxArray* input, std::size_t limit, std::size_t threads, mxArray*& result,
+             nfx::Region area) {
     const bool batch = mxIsCell(input);
+    require(!batch || !area.rows, "A region requires a single codestream.");
     const std::size_t count = batch ? mxGetNumberOfElements(input) : 1;
     require(!batch || (mxGetNumberOfDimensions(input) == 2 && mxGetM(input) == 1 &&
             count && count <= 999), "Expected a row of 1 to 999 JPEG2000 codestreams.");
@@ -91,7 +102,8 @@ void wavelet(const mxArray* input, std::size_t limit, std::size_t threads, mxArr
         try {
             if (!remaining)
                 throw Error(ErrorCode::limit, "JPEG2000 batch exceeds MaxPixels.");
-            remaining -= nfx::plan_wavelet(source(k), remaining).samples();
+            const auto h = nfx::plan_wavelet(source(k), remaining, area);
+            remaining -= area.resolve(h, true).shape(h).samples();
         } catch (Error& error) {
             error.job = k + 1;
             throw;
@@ -100,14 +112,16 @@ void wavelet(const mxArray* input, std::size_t limit, std::size_t threads, mxArr
     // MATLAB owns every output before any codec or worker is created.
     if (batch) result = mxCreateCellMatrix(1, count);
     for (std::size_t k = 0; k < count; ++k) {
-        auto* item = allocate(nfx::plan_wavelet(source(k), limit));
+        const auto h = nfx::plan_wavelet(source(k), limit, area);
+        auto* item = allocate(area.resolve(h, true).shape(h));
         if (batch) mxSetCell(result, k, item);
         else result = item;
     }
     std::vector<nfx::WaveletJob> jobs(count);
     for (std::size_t k = 0; k < count; ++k) {
         const auto src = source(k);
-        jobs[k] = {src, nfx::plan_wavelet(src, limit), output(batch ? mxGetCell(result, k) : result)};
+        jobs[k] = {src, nfx::plan_wavelet(src, limit, area),
+                   output(batch ? mxGetCell(result, k) : result), area};
     }
     nfx::decode_wavelets(jobs.data(), count, limit, threads);
 }
@@ -123,13 +137,14 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
     }
     if (std::strcmp(op, "info") == 0) {
         require(count == 1, "info takes no arguments.");
-        result = mxCreateString("nfx-reader/4");
+        result = mxCreateString("nfx-reader/5");
         return;
     }
     if (std::strcmp(op, "j2k") == 0) {
-        require(count == 4, "j2k requires bytes or a cell row of streams, MaxPixels and Threads.");
+        require(count == 4 || count == 5, "j2k requires bytes, MaxPixels, Threads and optional region.");
         wavelet(args[1], integer(numbers(args[2], 1)[0]),
-                integer(numbers(args[3], 1)[0], 2147483647), result);
+                integer(numbers(args[3], 1)[0], 2147483647), result,
+                count == 5 ? region(args[4]) : nfx::Region{});
         return;
     }
     if (std::strcmp(op, "nc") == 0) {
@@ -143,7 +158,7 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
         return;
     }
     if (std::strcmp(op, "jpeg") == 0) {
-        require(count == 6, "jpeg requires bytes, layout, MaxPixels, index and mask/thread options.");
+        require(count == 6 || count == 8, "Expected JPEG parameters and optional region and pad flags.");
         const auto src = bytes(args[1]);
         const auto h = layout(args[2]);
         const auto limit = integer(numbers(args[3], 1)[0]);
@@ -151,15 +166,27 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
         const auto first = opts[0] == 0 ? 0 : integer(opts[0], 4294967295.0);
         const auto fill = opts[1] == 0 ? 0 : integer(opts[1], 65535);
         const auto threads = integer(opts[2], 2147483647);
+        nfx::Region area{};
+        const bool* pads = nullptr;
+        if (count == 8) {
+            area = region(args[6]);
+            const auto* flags = args[7];
+            require(mxIsLogical(flags) && !mxIsSparse(flags) && !mxIsComplex(flags) &&
+                    mxGetNumberOfDimensions(flags) == 2 && mxGetM(flags) == 1 &&
+                    (mxGetN(flags) == 0 || (first && mxGetN(flags) == mxGetN(args[4]))),
+                    "Expected a logical row of pad flags or an empty logical row.");
+            if (mxGetN(flags)) pads = mxGetLogicals(flags);
+        }
         nfx::Shape shape{};
         {
             const auto blocks = jpeg_index(args[4]);
-            shape = nfx::plan_jpeg(src, h, {blocks.data(), blocks.size(), first, fill}, limit);
+            shape = nfx::plan_jpeg(src, h, {blocks.data(), blocks.size(), first, fill, pads},
+                                   limit, area);
         }
         result = allocate(shape);
         const auto blocks = jpeg_index(args[4]);
-        nfx::decode_jpeg(src, h, {blocks.data(), blocks.size(), first, fill},
-                         limit, output(result), threads);
+        nfx::decode_jpeg(src, h, {blocks.data(), blocks.size(), first, fill, pads},
+                         limit, output(result), threads, area);
         return;
     }
     throw Error(ErrorCode::invalid, "Unknown native reader operation.");

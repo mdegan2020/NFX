@@ -15,8 +15,7 @@ function [pixels, ok, status] = nativeRead(operation, varargin)
             nfx.internal.readerMex(operation, varargin{:});
         ok = strcmp(status.code, 'OK');
     catch exception
-        if contains(exception.identifier, 'nomem', IgnoreCase=true) || ...
-                contains(exception.identifier, 'sizeLimit', IgnoreCase=true)
+        if nfx.internal.isAllocationFailure(exception)
             status.code = 'ResourceLimit';
         elseif ~any(strcmp(exception.identifier, ...
                 {'MATLAB:invalidMEXFile', 'MATLAB:UndefinedFunction'}))

@@ -31,6 +31,24 @@ leave that variable unset to avoid creating an extra pool at startup.
 The gateway waits for all workers and discards every result on failure.
 No Parallel Computing Toolbox is required.
 
+## Region reads
+
+Use [`ImageSegment.readRegion`](../READING.md#read-a-region-or-overview)
+from MATLAB. The NITF layer selects NC blocks, gathers intersecting JPEG
+frames or reads selected JPEG2000 tile-parts. It remaps compact directories
+to the requested rectangle without changing the original segment. A C5
+scan can still need most of the encoded bytes to locate a late block.
+
+The C++ `Region` stores a zero-based origin and extent in the requested
+resolution grid. A default-initialized region selects the entire source.
+`plan_jpeg` returns the cropped output shape. `plan_wavelet` returns the
+source shape for a `WaveletJob`. Use `region.resolve(source, true).shape(source)`
+for its output. Both plans apply the sample budget to the output.
+OpenJPEG uses the requested reduction level and the reader copies only
+the intersecting part of each decoded tile. The NC path uses the existing
+single-block decoder. Rebuild earlier binaries with `buildNativeReader()`
+to use the updated gateway.
+
 ## Windows MEX
 
 Use 64-bit MATLAB, Visual C++ 2022 with the x64 tools, the Windows SDK and
