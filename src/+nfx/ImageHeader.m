@@ -37,8 +37,8 @@ classdef ImageHeader
         irep {mustBeAscii(irep, 8)} = '' % MONO, RGB, or MULTI
         icat {mustBeAscii(icat, 8)} = '' % Caller-supplied image category
         pjust {mustBeAscii(pjust, 1)} = 'R' % Sample justification
-        nppbh {mustBeMetadata(nppbh, 1, 8192, 1), mustBeFinite} = 1024 % Block width
-        nppbv {mustBeMetadata(nppbv, 1, 8192, 1), mustBeFinite} = 1024 % Block height
+        nppbh {mustBeMetadata(nppbh, 0, 8192, 1), mustBeFinite} = 1024 % JPEG zero means full width
+        nppbv {mustBeMetadata(nppbv, 0, 8192, 1), mustBeFinite} = 1024 % JPEG zero means full height
         ialvl {mustBeMetadata(ialvl, 0, 998, 1), mustBeFinite} = 0 % Parent display level
         iloc {mustBeLocation} = [0 0] % Row and column offset from parent
         icords {mustBeAscii(icords, 1)} = ' ' % Blank, D decimal degrees, or G DMS
@@ -56,8 +56,8 @@ classdef ImageHeader
         nrows = 0 % Significant rows derived from pixels
         ncols = 0 % Significant columns derived from pixels
         nbpp = 0 % Storage bits per sample derived from pixels
-        ic = 'NC' % NC storage, or C8 for a captured JPEG2000 codestream
-        comrat = '' % Derived Nxyz bitrate for compressed storage
+        ic = 'NC' % NC storage or the captured compression code
+        comrat = '' % Compression descriptor for the captured stream
     end
     properties (Dependent, SetAccess = private)
         nbands % Bands 1 through 9, or zero when XBANDS is present
@@ -65,7 +65,7 @@ classdef ImageHeader
         nbpr % Blocks per row
         nbpc % Blocks per column
         nicom % Number of image comments
-        imode % B for still images, F for monochrome motion, T otherwise
+        imode % B or P for still images, F or T for motion
     end
     properties (Constant)
         im = 'IM' % Image subheader marker
@@ -87,9 +87,11 @@ classdef ImageHeader
     end
     methods
         function value = get.imode(obj) %#codegen
-            %get.imode - Select the supported native uncompressed ordering
+            %get.imode - Select the stored component and frame ordering
             value = 'B';
-            if obj.frameCount > 1
+            if nfx.internal.isLosslessJPEG(obj.ic) && obj.bandCount == 3
+                value = 'P';
+            elseif obj.frameCount > 1
                 value = 'T';
                 if obj.bandCount == 1, value = 'F'; end
             end
@@ -108,8 +110,14 @@ classdef ImageHeader
             if isfield(options, 'irep'), obj.irep = options.irep; end
             if isfield(options, 'icat'), obj.icat = options.icat; end
             if isfield(options, 'pjust'), obj.pjust = options.pjust; end
-            if isfield(options, 'nppbh'), obj.nppbh = options.nppbh; end
-            if isfield(options, 'nppbv'), obj.nppbv = options.nppbv; end
+            if isfield(options, 'nppbh')
+                mustBeMetadata(options.nppbh, 1, 8192, 1);
+                obj.nppbh = options.nppbh;
+            end
+            if isfield(options, 'nppbv')
+                mustBeMetadata(options.nppbv, 1, 8192, 1);
+                obj.nppbv = options.nppbv;
+            end
             if isfield(options, 'abpp'), obj.abpp = options.abpp; end
             if isfield(options, 'idlvl'), obj.idlvl = options.idlvl; end
             if isfield(options, 'ialvl'), obj.ialvl = options.ialvl; end
@@ -215,10 +223,12 @@ classdef ImageHeader
         end
         function value = get.nbpr(obj) %#codegen
             %get.nbpr - Derive horizontal block count
+            if obj.nppbh == 0, value = 1; return; end
             value = ceil(obj.ncols / obj.nppbh);
         end
         function value = get.nbpc(obj) %#codegen
             %get.nbpc - Derive vertical block count
+            if obj.nppbv == 0, value = 1; return; end
             value = ceil(obj.nrows / obj.nppbv);
         end
         function report = validate(obj) %#codegen
@@ -247,6 +257,9 @@ classdef ImageHeader
                 'Bands', 'nbands', 'Attach pixels with 1 to 99999 bands.', reference);
             report = addIssue(report, obj.nbpr > 9999 || obj.nbpc > 9999, ...
                 'Blocks', 'nbpr/nbpc', 'Use block dimensions that require at most 9999 blocks per axis.', reference);
+            report = addIssue(report, (obj.nppbh == 0 || obj.nppbv == 0) && ...
+                ~nfx.internal.isLosslessJPEG(obj.ic), 'BlockDimensions', 'nppbh/nppbv', ...
+                'Use explicit block dimensions outside predictive JPEG storage.', reference);
             report = addIssue(report, obj.abpp > obj.nbpp || obj.nbpp == 0, ...
                 'UnsupportedBits', 'abpp', 'ABPP must not exceed the native storage width.', reference);
             report = addIssue(report, strcmp(obj.pjust, 'R') && obj.abpp < obj.stats.bits, ...
@@ -367,7 +380,7 @@ classdef ImageHeader
             obj.stats = struct('bits', 1, 'trailing', layout.nbpp);
         end
 
-        function obj = derive(obj, data, stats) %#codegen
+        function obj = derive(obj, data, stats, captured) %#codegen
             %DERIVE - Refresh all pixel-owned structural fields
             obj.nrows = size(data, 1);
             obj.ncols = size(data, 2);
@@ -377,6 +390,11 @@ classdef ImageHeader
             if isa(data, 'uint16'), obj.nbpp = 16; end
             obj.stats = stats;
             obj.ic = 'NC'; obj.comrat = '';
+            if nargin > 3 && ~isempty(captured)
+                obj.ic = captured.profile;
+                obj.nbpp = captured.info.precision;
+                obj.comrat = captured.comrat;
+            end
         end
         function obj = withJPEG2000(obj,comrat)
             %withJPEG2000 - Derive compressed fields from a verified snapshot

@@ -223,11 +223,16 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
     [text, reader] = reader.text(80 * count, false);
     if reader.ok, entry.header.icom = reshape(text, 80, count).'; end
     [entry.layout.ic, reader] = reader.text(2, false);
-    if reader.ok && ~any(strcmp(entry.layout.ic, {'NC', 'C8'}))
+    lossless = nfx.internal.isLosslessJPEG(entry.layout.ic);
+    if reader.ok && ~lossless && ~any(strcmp(entry.layout.ic, {'NC', 'C8'}))
         reader = reader.fail('UnsupportedFeature', 'Unsupported IC compression.');
     end
-    if reader.ok && strcmp(entry.layout.ic, 'C8')
+    if reader.ok && ~strcmp(entry.layout.ic, 'NC')
         [entry.layout.comrat, reader] = reader.text(4, false);
+    end
+    if reader.ok && lossless && ~any(strcmp(entry.layout.comrat, ...
+            {'00.0', '01.0', '02.0', '03.0', '04.0', '----', '  .0'}))
+        reader = reader.fail('MalformedFile', 'Invalid lossless JPEG COMRAT.');
     end
     [bands, reader] = reader.integer(1);
     if reader.ok && bands == 0
@@ -260,19 +265,31 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
     entry.header.isubcat_text = categories;
     reader = reader.expect('0', 'ISYNC');
     [entry.layout.imode, reader] = reader.text(1, false);
-    if reader.ok && ~any(strcmp(entry.layout.imode, {'B', 'F', 'T'}))
+    if reader.ok && ~lossless && ~any(strcmp(entry.layout.imode, {'B', 'F', 'T'}))
         reader = reader.fail('UnsupportedFeature', 'Unsupported IMODE.');
     end
     [entry.layout.nbpr, reader] = reader.integer(4, 1, 9999);
     [entry.layout.nbpc, reader] = reader.integer(4, 1, 9999);
-    [number, reader] = reader.integer(4, 1, 8192);
-    if reader.ok, entry.header.nppbh = number; end
-    [number, reader] = reader.integer(4, 1, 8192);
-    if reader.ok, entry.header.nppbv = number; end
+    [width, reader] = reader.integer(4, double(~lossless), 8192);
+    [height, reader] = reader.integer(4, double(~lossless), 8192);
     [entry.layout.nbpp, reader] = reader.integer(2, 1, 64);
-    if reader.ok && ~any(entry.layout.nbpp == [8 16])
+    if ~reader.ok, return; end
+    if lossless
+        l = entry.layout;
+        mono = bands == 1 && strcmp(entry.header.irep, 'MONO') && ...
+            strcmp(l.imode, 'B') && l.nbpp >= 2 && l.nbpp <= 16;
+        rgb = bands == 3 && strcmp(entry.header.irep, 'RGB') && ...
+            strcmp(l.imode, 'P') && l.nbpp == 8;
+        if ~(mono || rgb)
+            reader = reader.fail('UnsupportedFeature', ...
+                'Lossless JPEG requires 2-16 bit MONO B or 8-bit RGB P.');
+            return
+        end
+    elseif ~any(entry.layout.nbpp == [8 16])
         reader = reader.fail('UnsupportedFeature', 'Only uint8/uint16 storage is supported.');
     end
+    entry.header.nppbh = width;
+    entry.header.nppbv = height;
     [number, reader] = reader.integer(3, 1, 999);
     if reader.ok, entry.header.idlvl = number; end
     [number, reader] = reader.integer(3, 0, 998);
@@ -284,8 +301,14 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
     [entry.user, reader] = readArea(reader, 99985);
     [entry.extended, reader] = readArea(reader, 99985);
     reader = reader.finish();
-    if reader.ok && (entry.layout.nbpr ~= ceil(entry.layout.ncols / entry.header.nppbh) || ...
-            entry.layout.nbpc ~= ceil(entry.layout.nrows / entry.header.nppbv))
+    if width == 0, width = entry.layout.ncols; end
+    if height == 0, height = entry.layout.nrows; end
+    if reader.ok && lossless && max(width, height) > 65535
+        reader = reader.fail('MalformedFile', ...
+            'A lossless JPEG block must fit the 16-bit SOF3 dimensions.');
+    end
+    if reader.ok && (entry.layout.nbpr ~= ceil(entry.layout.ncols / width) || ...
+            entry.layout.nbpc ~= ceil(entry.layout.nrows / height))
         reader = reader.fail('MalformedFile', 'Block counts disagree with image dimensions.');
     end
 end

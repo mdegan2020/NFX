@@ -27,7 +27,7 @@ classdef ImageSegment
     %       li       - Derived stored image byte length
     %       tre_records - Physical snapshots, including derived records
     %       number_frames - Frame count in the native pixel array
-    %       compression - Immutable JPEG2000 snapshot, or empty
+    %       compression - Retained JPEG2000 or LosslessJPEG snapshot, or empty
     %
     %   See also ImageHeader, RPC00B, File
 
@@ -42,7 +42,7 @@ classdef ImageSegment
         lish % Serialized image header length
         li % Serialized padded pixel or compressed codestream length
         number_frames % Frame count derived from the fourth pixel dimension
-        compression % Immutable JPEG2000 snapshot, or empty for NC storage
+        compression % Immutable encoding snapshot, empty for NC or deferred pixels
         pixelsLoaded % True when native pixels are retained in this value
         number_bands % Band count available without reading pixels
     end
@@ -52,13 +52,14 @@ classdef ImageSegment
         store
         stats = struct('bits', 1, 'trailing', 8)
         compressed
+        lossless = nfx.LosslessJPEG.empty(1, 0)
         source = nfx.internal.emptyImageSource()
     end
     methods (Static, Access = ?nfx.internal.FileReader)
         function [obj, ok, status] = restoreDeferred(source, records, packing)
             %restoreDeferred - Preserve source metadata without pixel I/O
             obj = nfx.ImageSegment(header=source.entry.header);
-            if source.entry.layout.nbpp == 16
+            if source.entry.layout.nbpp > 8
                 obj.pixels = zeros(0, 0, 'uint16');
             end
             obj.source = source;
@@ -70,7 +71,7 @@ classdef ImageSegment
             if ~validLayers
                 ok = false; status = nfx.internal.readStatus();
                 status.code = 'MalformedFile';
-                status.message = 'Only compressed imagery requires one final original J2KLRA.';
+                status.message = 'Only C8 imagery requires one final original J2KLRA.';
                 return
             end
             if compressedSource
@@ -85,7 +86,7 @@ classdef ImageSegment
             end
         end
 
-        function [obj, ok, status] = restoreRead(data, header, records, compression, packing) %#codegen
+        function [obj, ok, status] = restoreRead(data, header, records, compression, packing, jpeg) %#codegen
             %restoreRead - Recheck geometry and snapshots after pixel decoding
             arguments
                 data
@@ -93,10 +94,12 @@ classdef ImageSegment
                 records
                 compression = nfx.JPEG2000.empty(1,0)
                 packing = [-1 -1 0]
+                jpeg = nfx.LosslessJPEG.empty(1, 0)
             end
             obj = nfx.ImageSegment(data, header=header);
             obj.store = nfx.internal.TREStore.fromSnapshots(records, packing);
             obj.compressed = compression;
+            obj.lossless = jpeg;
             report = obj.validateStructure(); ok = report.valid;
             status = nfx.internal.readStatus();
             if ~ok
@@ -1613,6 +1616,9 @@ classdef ImageSegment
         function obj = set.data(obj, value) %#codegen
             %set.data - Replace pixels without an implicit type conversion
             mustBePixels(value);
+            if ~isempty(obj.lossless) || nfx.internal.isLosslessJPEG(obj.source.entry.layout.ic)
+                obj = obj.restoreNCLayout();
+            end
             obj.pixels = value;
             obj.stats = pixelStatistics(value);
             if ~isempty(obj.source.path)
@@ -1624,6 +1630,7 @@ classdef ImageSegment
                 obj.store = obj.store.repack();
             end
             obj.compressed = nfx.JPEG2000.empty(1,0);
+            obj.lossless = nfx.LosslessJPEG.empty(1, 0);
         end
         function value = get.header(obj) %#codegen
             %get.header - Derive structural fields on access
@@ -1636,7 +1643,7 @@ classdef ImageSegment
             if strcmp(obj.headerValue.icat, 'PIXQUAL')
                 stats.bits = max(stats.bits, qualityMinimumBits(obj.store.records));
             end
-            value = derive(obj.headerValue, obj.pixels, stats);
+            value = derive(obj.headerValue, obj.pixels, stats, obj.lossless);
             if ~isempty(obj.compressed), value = withJPEG2000(value,obj.compressed.comrat); end
         end
         function obj = set.header(obj, value) %#codegen
@@ -1690,7 +1697,7 @@ classdef ImageSegment
                 60*~strcmp(h.icords, ' ') + 80*h.nicom + numel(inline) + numel(user) + ...
                 3*(~isempty(inline) || (~isempty(overflow) && ~overflowUser)) + ...
                 3*(~isempty(user) || (~isempty(overflow) && overflowUser)) + ...
-                4*strcmp(h.ic, 'C8');
+                numel(h.comrat);
         end
         function value = get.li(obj) %#codegen
             %get.li - Derive padded image byte length
@@ -1699,6 +1706,7 @@ classdef ImageSegment
             end
             h = obj.header;
             if ~isempty(obj.compressed), value = numel(obj.compressed.codestream); return; end
+            if ~isempty(obj.lossless), value = numel(obj.lossless.codestream); return; end
             value = h.nbpr * h.nbpc * h.nppbh * h.nppbv * ...
                 size(obj.pixels, 3) * obj.number_frames * (h.nbpp / 8);
         end
@@ -1770,7 +1778,7 @@ classdef ImageSegment
                 status.path = source.path; status.index = source.index; return
             end
             if source.entry.location.dataLength <= options.MaxBytes
-                if strcmp(source.entry.layout.ic, 'NC') && ...
+                if ~strcmp(source.entry.layout.ic, 'C8') && ...
                         strcmp(decoder.backend, 'native') && ~nfx.internal.hasNativeReader()
                     ok = false; status.code = 'MissingDependency';
                     status.path = source.path; status.index = source.index;
@@ -1784,10 +1792,14 @@ classdef ImageSegment
             if ~ok, status.pixels_complete = false; return; end
             entry = source.entry; entry.location.dataOffset = 0;
             snapshot = nfx.JPEG2000.empty(1, 0);
+            jpeg = nfx.LosslessJPEG.empty(1, 0);
             if strcmp(entry.layout.ic, 'C8')
                 [snapshot, decodedPixels, ok, status] = nfx.JPEG2000.restoreRead( ...
                     bytes, entry, obj.tre_records, options.MaxPixels, ...
                     decoder.jpeg2000Backend, decoder.jpeg2000Threads);
+            elseif nfx.internal.isLosslessJPEG(entry.layout.ic)
+                [jpeg, decodedPixels, ok, status] = nfx.LosslessJPEG.restoreRead( ...
+                    bytes, entry, options.MaxPixels, decoder);
             else
                 [decodedPixels, ok, status] = nfx.internal.readNC( ...
                     bytes, entry, source.frames, options.MaxPixels, decoder);
@@ -1798,7 +1810,8 @@ classdef ImageSegment
                 status.offset = status.offset + source.entry.location.dataOffset;
             end
             if ~ok, return; end
-            originalHeader = derive(source.entry.header, decodedPixels, pixelStatistics(decodedPixels));
+            decodedStats = pixelStatistics(decodedPixels);
+            originalHeader = derive(source.entry.header, decodedPixels, decodedStats, jpeg);
             if ~isempty(snapshot)
                 originalHeader = withJPEG2000(originalHeader, snapshot.comrat);
             end
@@ -1808,8 +1821,9 @@ classdef ImageSegment
                 status.message = originalReport.issues(1).message; return
             end
             candidate = obj;
-            candidate.pixels = decodedPixels; candidate.stats = pixelStatistics(decodedPixels);
+            candidate.pixels = decodedPixels; candidate.stats = decodedStats;
             candidate.compressed = snapshot;
+            candidate.lossless = jpeg;
             candidate.source = nfx.internal.emptyImageSource();
             candidate.store = candidate.store.withoutJPEG2000();
             report = candidate.validateStructure();
@@ -1837,6 +1851,7 @@ classdef ImageSegment
         function value = get.compression(obj)
             %get.compression - Return the immutable encoding snapshot
             value = obj.compressed;
+            if ~isempty(obj.lossless), value = obj.lossless; end
         end
         function obj = compress(obj, encoder, options)
             %COMPRESS - Capture an experimental OpenJPEG lossless codestream
@@ -1875,12 +1890,15 @@ classdef ImageSegment
             obj.compressed = nfx.JPEG2000(obj.pixels,encoder,Profile=options.Profile, ...
                 MemoryWarningBytes=options.MemoryWarningBytes, ...
                 Backend=options.Backend, Threads=options.Threads);
+            obj.lossless = nfx.LosslessJPEG.empty(1, 0);
             obj.store = obj.store.repack();
         end
         function obj = uncompress(obj)
             %UNCOMPRESS - Restore uncompressed storage from retained pixels
             %   OBJ = UNCOMPRESS(OBJ) drops the codestream and derived J2KLRA.
-            %   DATA is unchanged and no decoder or executable is required.
+            %   DATA is unchanged. For a left-justified JPEG with narrower
+            %   storage, NC uses right justification and the stored precision
+            %   as ABPP so the numeric samples are preserved.
             arguments
                 obj (1,1) nfx.ImageSegment
             end
@@ -1890,6 +1908,10 @@ classdef ImageSegment
             end
             if ~isempty(obj.compressed)
                 obj.store = obj.store.repack();
+            end
+            if ~isempty(obj.lossless)
+                obj = obj.restoreNCLayout();
+                obj.lossless = nfx.LosslessJPEG.empty(1, 0);
             end
             obj.compressed = nfx.JPEG2000.empty(1,0);
         end
@@ -1960,6 +1982,16 @@ classdef ImageSegment
                 (h.nppbh ~= 1024 || h.nppbv ~= 1024 || ~strcmp(h.pjust,'R') || obj.number_frames ~= 1), ...
                 'JPEG2000Snapshot','compression','Restore 1024-square blocks and right justification, or uncompress the image.', ...
                 'BPJ2K01.20, Table 8-2 and Appendices D/E');
+            if nfx.internal.isLosslessJPEG(h.ic)
+                if isempty(obj.lossless)
+                    mismatch = layoutChanged(h, nfx.internal.jpegLayout(obj.source.entry));
+                else
+                    mismatch = layoutChanged(h, obj.lossless.info);
+                end
+                report = addIssue(report, mismatch, 'LosslessJPEGSnapshot', ...
+                    'compression', 'Restore the original JPEG layout or uncompress the image.', ...
+                    'JBP 2025.1, Table G-1 and MIL-STD-188-198A, Table XV');
+            end
             reference = 'JBP 2025.1, 5.9 and 5.13; STDI-0002-1 App E, E.3.12';
             if ~isempty(obj.source.path)
                 report.complete = false;
@@ -1999,6 +2031,9 @@ classdef ImageSegment
             if ~isempty(obj.compressed)
                 count = writeBytes(fid,obj.compressed.codestream); return
             end
+            if ~isempty(obj.lossless)
+                count = writeBytes(fid, obj.lossless.codestream); return
+            end
             count = 0;
             for blockRow = 1:h.nbpc
                 rows = (blockRow-1)*h.nppbv+1:min(blockRow*h.nppbv, h.nrows);
@@ -2016,6 +2051,17 @@ classdef ImageSegment
         end
     end
     methods (Access = private)
+        function obj = restoreNCLayout(obj) %#codegen
+            % Preserve numeric values when moving to wider NC containers.
+            h = obj.header;
+            if strcmp(h.pjust, 'L') && ~any(h.nbpp == [8 16])
+                obj.headerValue.pjust = 'R';
+                obj.headerValue.abpp = h.nbpp;
+            end
+            if h.nppbh == 0, obj.headerValue.nppbh = min(1024, h.ncols); end
+            if h.nppbv == 0, obj.headerValue.nppbv = min(1024, h.nrows); end
+        end
+
         function store = effectiveStore(obj)
             %effectiveStore - Append derived metadata without attachment IDs
             store = obj.store;
@@ -2023,4 +2069,10 @@ classdef ImageSegment
             if ~isempty(obj.source.j2klra), store = store.withJPEG2000(obj.source.j2klra); end
         end
     end
+end
+
+function changed = layoutChanged(h, spec) %#codegen
+    changed = ~isequal([h.nppbv h.nppbh], spec.blockFields) || ...
+        ~strcmp(h.pjust, spec.justification) || h.abpp ~= spec.abpp || ...
+        ~strcmp(h.irep, spec.representation) || ~isequal(h.irepband, spec.labels);
 end

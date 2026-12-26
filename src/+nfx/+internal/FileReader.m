@@ -154,7 +154,18 @@ classdef (Hidden) FileReader
             for k = 1:numel(index.images)
                 entry = index.images(k); records = parts.imageRecords(k).records;
                 compression = nfx.JPEG2000.empty(1, 0);
-                if ~strcmp(entry.layout.ic, 'NC')
+                jpeg = nfx.LosslessJPEG.empty(1, 0);
+                if ~strcmp(entry.layout.ic, 'C8') && any(strcmp({records.tag}, 'J2KLRA'))
+                    ok = false; status = failure('MalformedFile', ...
+                        'J2KLRA requires C8 imagery in the NFX subset.', ...
+                        entry.location.headerOffset, 'image', k); return
+                end
+                if nfx.internal.isLosslessJPEG(entry.layout.ic) && coder.target('MATLAB')
+                    [jpeg, pixels, ok, status] = nfx.LosslessJPEG.restoreRead( ...
+                        segmentData(data, entry.location), entry, maxPixels - samples, ...
+                        nfx.internal.readerDefaults());
+                    if ~ok, status.offset = status.offset + entry.location.dataOffset; end
+                elseif ~strcmp(entry.layout.ic, 'NC')
                     if coder.target('MATLAB')
                         [compression, pixels, ok, status] = nfx.JPEG2000.restoreRead( ...
                             segmentData(data, entry.location), entry, records, maxPixels - samples);
@@ -162,15 +173,10 @@ classdef (Hidden) FileReader
                         records(strcmp({records.tag}, 'J2KLRA')) = [];
                     else
                         ok = false; status = failure('UnsupportedFeature', ...
-                            'JPEG2000 decoding requires the MATLAB host codec.', ...
+                            'Compressed image decoding requires MATLAB host services.', ...
                             entry.location.dataOffset, 'image', k); return
                     end
                 else
-                    if any(strcmp({records.tag}, 'J2KLRA'))
-                        ok = false; status = failure('MalformedFile', ...
-                            'J2KLRA requires compressed imagery in the NFX subset.', ...
-                            entry.location.headerOffset, 'image', k); return
-                    end
                     if entry.layout.nbpp == 8
                         [pixels, ok, status] = nfx.internal.readPixels( ...
                             data, entry, maxPixels - samples, zeros(0, 0, 'uint8'));
@@ -181,7 +187,7 @@ classdef (Hidden) FileReader
                 end
                 if ~ok, status.index = k; return; end
                 [image, ok, status] = nfx.ImageSegment.restoreRead( ...
-                    pixels, entry.header, records, compression, parts.imageRecords(k).packing);
+                    pixels, entry.header, records, compression, parts.imageRecords(k).packing, jpeg);
                 if ~ok
                     status.scope = 'image'; status.index = k;
                     status.offset = entry.location.headerOffset; return

@@ -1,6 +1,6 @@
 """Generate local NITF references without importing NFX or MATLAB.
 
-Requires jbpy 0.7.0. Pass --encoder to add lossless OpenJPEG 2.5.4 examples.
+Requires jbpy 0.7.0. Pass --encoder for OpenJPEG or --cjpeg for libjpeg-turbo.
 Pixel digests cover native samples in MATLAB array order, little endian.
 """
 
@@ -74,10 +74,47 @@ def jpeg2000(pixels, rows, cols, bits, encoder, profile, header):
     return data
 
 
+def predictive(sample, rows, cols, height, width, bands, bits, encoder):
+    across = (cols + width - 1) // width
+    down = (rows + height - 1) // height
+    color = int(bands == 3)
+    app6 = struct.pack(">HH5sHcHH9BH", 0xFFE6, 25, b"NITF\0", 512,
+                       b"P" if color else b"B", across, down, color,
+                       bits, 0, 14, 0, color, bits, 1, 1, 0)
+    chunks = []
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = Path(tmp) / "block.pnm"
+        stream = Path(tmp) / "block.jpg"
+        for y in range(0, rows, height):
+            for x in range(0, cols, width):
+                pixels = b"".join(sample(y + r, x + c, b).to_bytes((bits + 7) // 8, "big")
+                                  for r in range(height) for c in range(width)
+                                  for b in range(bands))
+                header = f"P{5 + color}\n{width} {height}\n{2 ** bits - 1}\n"
+                raw.write_bytes(header.encode("ascii") + pixels)
+                # More than one row per interval exercises each predictor
+                # after the mandatory horizontal prediction on its first row.
+                restart = len(chunks) % 3
+                subprocess.run([
+                    encoder, "-lossless", str(1 + len(chunks) % 7),
+                    "-precision", str(bits),
+                    *(["-restart", str(restart + 1)] if restart else []),
+                    *(["-rgb"] if color else []), "-outfile", stream, raw,
+                ], check=True)
+                data = stream.read_bytes()
+                if data[:2] != b"\xff\xd8" or data[-2:] != b"\xff\xd9":
+                    raise ValueError("Expected one complete JPEG stream")
+                pos = 2
+                while data[pos:pos + 2] in (b"\xff\xe0", b"\xff\xee"):
+                    pos += 2 + struct.unpack_from(">H", data, pos + 2)[0]
+                chunks.append(data[:2] + (b"" if chunks else app6) + data[pos:])
+    return b"".join(chunks)
+
+
 def make_image(segment, index, spec, encoder):
     rows, cols, bands, bits, profile = spec
-    ic = "NC" if profile == "NC" else "C8"
-    height, width = (13, 17) if ic == "NC" else (1024, 1024)
+    ic = "C8" if profile in ("NPJE", "EPJE") else profile
+    height, width = (1024, 1024) if ic == "C8" else (13, 17)
     across, down = (cols + width - 1) // width, (rows + height - 1) // height
     name = f"TEST{index}"
     h = segment["subheader"]
@@ -88,6 +125,9 @@ def make_image(segment, index, spec, encoder):
                   NBPP=bits, IDLVL=index)
     for field, value in fields.items():
         h[field].value = value
+    if ic == "C5":
+        h["COMRAT"].value = "00.0"
+        h["IMODE"].value = "P" if bands == 3 else "B"
     for n, label in enumerate("M" if bands == 1 else "RGB", 1):
         h[f"IREPBAND{n:05d}"].value = label
 
@@ -97,19 +137,22 @@ def make_image(segment, index, spec, encoder):
         return (251 * row + 37 * col + 103 * band + 19 * index + row * col) % (1 << bits)
 
     # Hash by column, independently of the row-major wire traversal below.
-    expected = b"".join(sample(r, c, b).to_bytes(bits // 8, "little")
+    size = (bits + 7) // 8
+    expected = b"".join(sample(r, c, b).to_bytes(size, "little")
                         for b in range(bands) for c in range(cols) for r in range(rows))
     if ic == "NC":
         data = b"".join(sample(y + r, x + c, b).to_bytes(bits // 8, "big")
                         for y in range(0, rows, height) for x in range(0, cols, width)
                         for b in range(bands) for r in range(height) for c in range(width))
+    elif ic == "C5":
+        data = predictive(sample, rows, cols, height, width, bands, bits, encoder)
     else:
         raw = b"".join(sample(r, c, 0).to_bytes(bits // 8, "big")
                        for r in range(rows) for c in range(cols))
         data = jpeg2000(raw, rows, cols, bits, encoder, profile, h)
     segment["Data"].size = len(data)
     return data, dict(iid1=name, ic=ic, rows=rows, columns=cols, bands=bands, frames=1,
-                      abpp=bits, nbpp=bits, pixelClass=f"uint{bits}", pixels=sha(expected),
+                      abpp=bits, nbpp=bits, pixelClass=f"uint{8 * size}", pixels=sha(expected),
                       stored=sha(data), profile=profile)
 
 
@@ -136,6 +179,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New directory for ignored test data")
     parser.add_argument("--encoder", type=Path, help="Path to opj_compress")
+    parser.add_argument("--cjpeg", type=Path, help="Path to libjpeg-turbo 3.2.2 cjpeg")
     args = parser.parse_args()
     folder = args.output
     folder.mkdir(parents=True, exist_ok=False)
@@ -146,6 +190,12 @@ def main():
         files.append(make_file(folder / "wavelet.ntf", [
             (97, 131, 1, 16, "NPJE"), (89, 109, 1, 8, "EPJE"),
         ], args.encoder))
+    if args.cjpeg:
+        files.append(make_file(folder / "predictive.ntf", [
+            (27, 39, 1, 8, "C5"), (14, 31, 1, 10, "C5"),
+            (31, 40, 1, 12, "C5"), (9, 13, 1, 14, "C5"),
+            (35, 38, 1, 16, "C5"), (19, 29, 3, 8, "C5"),
+        ], args.cjpeg))
     manifest = dict(version=1, producer="jbpy", files=files)
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",
                                          encoding="utf-8")

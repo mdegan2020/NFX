@@ -8,6 +8,7 @@
 #include <exception>
 #include <limits>
 #include <new>
+#include <vector>
 
 namespace {
 using nfx::Error;
@@ -42,8 +43,22 @@ nfx::Bytes bytes(const mxArray* value) {
 nfx::Layout layout(const mxArray* value) {
     const auto* h = numbers(value, 8);
     return {integer(h[0], 99999999), integer(h[1], 99999999), integer(h[2], 99999),
-            integer(h[3], 4294967295.0), integer(h[4], 8192), integer(h[5], 8192),
+            integer(h[3], 4294967295.0), integer(h[4], 65535), integer(h[5], 65535),
             integer(h[6], 16), static_cast<char>(integer(h[7], 127))};
+}
+
+std::vector<nfx::JPEGBlock> jpeg_index(const mxArray* value) {
+    require(mxIsDouble(value) && !mxIsComplex(value) && !mxIsSparse(value) &&
+            mxGetNumberOfDimensions(value) == 2 && mxGetM(value) == 4 && mxGetN(value),
+            "Expected a nonempty 4-by-N lossless JPEG block index.");
+    std::vector<nfx::JPEGBlock> blocks(mxGetN(value));
+    const auto* p = mxGetDoubles(value);
+    for (auto& block : blocks) {
+        block = {p[0] == 0 ? 0 : integer(p[0]), integer(p[1]),
+                 integer(p[2], 65535), integer(p[3], 65535)};
+        p += 4;
+    }
+    return blocks;
 }
 
 // Do not hold native resources across MATLAB allocations. A failed allocation
@@ -69,16 +84,32 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
     }
     if (std::strcmp(op, "info") == 0) {
         require(count == 1, "info takes no arguments.");
-        result = mxCreateString("nfx-reader/1");
+        result = mxCreateString("nfx-reader/2");
         return;
     }
     if (std::strcmp(op, "nc") == 0) {
         require(count == 4, "nc requires bytes, layout and MaxPixels.");
         const auto src = bytes(args[1]);
         const auto h = layout(args[2]);
+        require(h.block_rows <= 8192 && h.block_columns <= 8192, "Invalid NC block size.");
         const auto limit = integer(numbers(args[3], 1)[0]);
         result = allocate(nfx::plan_nc(src, h, limit));
         nfx::decode_nc(src, h, limit, output(result));
+        return;
+    }
+    if (std::strcmp(op, "jpeg") == 0) {
+        require(count == 5, "jpeg requires bytes, layout, MaxPixels and a block index.");
+        const auto src = bytes(args[1]);
+        const auto h = layout(args[2]);
+        const auto limit = integer(numbers(args[3], 1)[0]);
+        nfx::Shape shape{};
+        {
+            const auto blocks = jpeg_index(args[4]);
+            shape = nfx::plan_jpeg(src, h, {blocks.data(), blocks.size()}, limit);
+        }
+        result = allocate(shape);
+        const auto blocks = jpeg_index(args[4]);
+        nfx::decode_jpeg(src, h, {blocks.data(), blocks.size()}, limit, output(result));
         return;
     }
     throw Error(ErrorCode::invalid, "Unknown native reader operation.");

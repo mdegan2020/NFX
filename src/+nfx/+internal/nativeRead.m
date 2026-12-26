@@ -7,14 +7,10 @@ function [pixels, ok, status] = nativeRead(operation, varargin)
     status.offset = 0;
     status.code = 'MissingDependency';
     if ~nfx.internal.hasNativeReader()
-        status.message = 'Run buildNativeReader or select Backend="matlab".';
+        status.message = 'Run buildNativeReader to install or update the native reader.';
         return
     end
     try
-        if ~strcmp(nfx.internal.readerMex('info'), 'nfx-reader/1')
-            status.message = 'Run buildNativeReader to update the native reader.';
-            return
-        end
         [pixels, status.code, status.message, status.offset] = ...
             nfx.internal.readerMex(operation, varargin{:});
         ok = strcmp(status.code, 'OK');

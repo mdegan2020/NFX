@@ -1,6 +1,7 @@
 # Reading NFX files
 
-NFX reads the NITF 2.1 layouts that its writer supports. It returns the same
+NFX reads the NITF 2.1 layouts its writer supports and can import predictive
+lossless JPEG for unchanged-stream rewriting. It returns the same
 value classes used to construct files, with editable metadata and deferred
 native `uint8` or `uint16` pixels. This is a bounded reader, not a promise to
 accept every valid NITF file from another producer.
@@ -69,7 +70,7 @@ I/O and decoding. Use the explicit methods to retain pixels. Getter failures
 throw `nfx:ReadPixels`; explicit methods provide `ok` and `status` instead.
 Displaying an image, inspecting headers, and validating metadata do not
 trigger pixel reads. `compression` remains empty until a compressed image
-is loaded; its C8 header fields and J2KLRA are available immediately.
+is loaded. Compression header fields and any C8 J2KLRA are available immediately.
 
 Unloaded images retain an absolute source path, offsets, source size and
 modification time, and header snapshots. Moving/deleting the source or
@@ -80,7 +81,7 @@ on the source. Assigning `image.data` replaces that dependency and restores
 ordinary uncompressed storage.
 
 `status.pixels_complete` is false while any image is deferred. Metadata-only
-success does not establish pixel precision, padding, cloud-value or JPEG2000
+success does not establish pixel precision, padding, cloud-value or compressed
 codestream validity. Validation reports `PixelsDeferred` warnings and
 `complete=false` until pixels are loaded; `metadata_complete` still describes
 the supported metadata. `write` temporarily loads remaining images, then
@@ -136,6 +137,7 @@ raw physical `tre_records` are unchanged.
 | Text | Supported STA text and subheaders, including text-only files |
 | Generic DESs | Exact payload and supported subheader bytes; no semantic claim about arbitrary registered data |
 | GLAS/GFM DESs | Typed CSATTB, CSEPHB, CSSFAB and CSCSDB layouts already supported by the writer |
+| Predictive JPEG | Single-frame C5 MONO B and RGB P with embedded Huffman tables |
 | JPEG2000 | Existing lossless NPJE/EPJE C8 output, including single motion frames |
 | Collections | Original-resolution NC and single-frame C8 MIE collections, explicit members, manifests, quick looks and unavailable blocks |
 
@@ -214,12 +216,13 @@ Use the same API with or without optional binaries.
 
 | Backend | Pixel reads |
 | --- | --- |
-| `"auto"` | Default. Prefer an installed decoder for the encoding, otherwise use MATLAB. |
+| `"auto"` | Default. Prefer a compatible decoder for the encoding and dimensions, otherwise use MATLAB. |
 | `"matlab"` | Use MATLAB even when a binary is installed. |
 | `"native"` | Require the applicable MEX. Missing support returns `MissingDependency`. |
 
 The [native reader](native/README.md) handles uncompressed B, F and T
-layouts. For C8, the optional OpenJPEG MEX supplies the native decoder.
+layouts and predictive JPEG. For C8, the optional OpenJPEG MEX supplies
+the native decoder.
 Metadata-only reads require neither binary. A selected decoder failure
 ends the read. No other decoder is tried after a failure.
 
@@ -229,6 +232,51 @@ both options. A later explicit setting replaces the corresponding stored
 choice for that call. Each deferred image keeps its choices when inserted
 into another file. On the same call, `JPEG2000Backend` (`auto`, `mex`,
 `matlab`) and `JPEG2000Threads` take precedence for C8 images.
+
+## Predictive lossless JPEG
+
+```matlab
+[file, ok, status] = nfx.File.read('predictive.ntf', readSegment=1);
+if ok
+    image = file.images(1);
+    pixels = image.data;
+    blocks = image.compression.info;
+    disp(blocks.predictors);
+end
+```
+
+For C5, NFX reads 2–16 bit unsigned MONO (`IMODE=B`) and three-component
+8-bit RGB (`IMODE=P`). It returns `uint8` for up to eight bits and `uint16`
+otherwise. NBPP, ABPP, PJUST and the numeric samples are preserved. Block
+dimensions of zero denote the full image extent along that axis. Edge
+frames can be padded to the block size or cropped to the remaining extent.
+The optional native decoder supports JPEG frame dimensions through 65,500
+pixels per axis. For wider or taller frames, `auto` selects MATLAB up
+front. The MATLAB implementation handles the full 16-bit dimension field.
+
+Each stored block must have one SOF3 frame, one interleaved scan in frame
+order, unit sampling and embedded DC Huffman tables. The first SOI must
+be followed by a version 2 NITF APP6 describing process 14. NFX handles
+predictors 1–7, row-aligned restart intervals and point transforms.
+A nonzero point transform leaves the discarded low bits zero. NFX skips
+APP7 directories and comments when decoding. It rejects LUTs, amplitude
+remapping extensions, arithmetic coding and multiple scans.
+
+The MATLAB path implements the predictive decoder directly. The optional
+native reader uses libjpeg-turbo and checks the decoded differences against
+the entropy stream. Both follow [ITU-T T.81, Annex H](https://www.w3.org/Graphics/JPEG/itu-t81.pdf),
+[MIL-STD-188-198A, section 5.2.3.3 and Table XV](https://quicksearch.dla.mil/qsDocDetails.aspx?ident_number=113364)
+and JBP 2025.1 section 5.13.2.37 and Table G-1. For precisions beyond the
+older APP6 table's 8 and 12, the stream precision must agree with NBPP.
+
+After loading, `image.compression` is an `nfx.LosslessJPEG` value. Its
+`codestream` contains every original image data byte. Its `info` lists
+zero-based byte offsets, lengths, predictors, point transforms and restart
+intervals in block order. Metadata edits can reuse those bytes while the
+encoding fields and component layout remain unchanged. NFX has no C5
+encoder. `image = image.uncompress()` or assigning `image.data` selects NC.
+When a left-justified sample needs a wider NC container, NFX keeps its
+numeric value, sets PJUST to R and uses the old NBPP as ABPP.
 
 ## JPEG2000
 
@@ -341,8 +389,10 @@ processing **continues**. Use `Inf` to disable the warning, or a nonnegative
 double threshold to choose another value. File reads retain the threshold
 for later file/segment reads, including temporary `.data` access.
 
-Estimates include retained native arrays, retained C8 codestreams, known
+Estimates include retained native arrays, retained compressed streams, known
 metadata buffers and space for one segment's payload and native-size copy.
+Predictive JPEG also budgets the retained block directory, temporary
+block plan and space for a fully padded decoded block.
 Skipped pixels are excluded. Collection estimates accumulate across members.
 Codec workspace, MATLAB overhead, caller-held copies and other applications
 can increase actual memory use. Warnings are advisory estimates, not an

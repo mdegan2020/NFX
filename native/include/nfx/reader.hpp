@@ -53,4 +53,18 @@ Shape plan_nc(Bytes input, const Layout& layout, std::size_t max_samples);
 void decode_nc(Bytes input, const Layout& layout, std::size_t max_samples,
                Output output);
 
+// Row-major NITF block directory. Each entry describes an entire SOI..EOI
+// frame, including stored padding, with offsets relative to the segment.
+struct JPEGBlock {
+    std::size_t offset, length, rows, columns;
+};
+struct JPEGIndex {
+    const JPEGBlock* data;
+    std::size_t count;
+};
+Shape plan_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
+                std::size_t max_samples);
+void decode_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
+                 std::size_t max_samples, Output output);
+
 } // namespace nfx

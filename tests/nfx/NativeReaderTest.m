@@ -134,7 +134,7 @@ classdef NativeReaderTest < NfxTest
 
         function strictGateway(t)
             t.assertTrue(nfx.internal.hasNativeReader(), 'Run buildNativeReader.');
-            t.verifyEqual(nfx.internal.readerMex('info'), 'nfx-reader/1');
+            t.verifyEqual(nfx.internal.readerMex('info'), 'nfx-reader/2');
             args = [1 1 1 1 1 1 8 double('B')];
             for bad = {1, [args 1], uint32(args), sparse(args), args.', ...
                     [NaN args(2:end)], [1i args(2:end)], [Inf args(2:end)]}

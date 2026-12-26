@@ -31,8 +31,8 @@ function result = inspectContainer(filename)
         f.icom = reshape(char(h(at:at+80*comments-1)),80,comments).';
         at = at+80*comments;
         f.ic = char(h(at:at+1)); at = at+2; f.comrat = '';
-        assert(any(strcmp(f.ic,{'NC','C8'})), 'oracle:Compression', 'Unsupported compression.');
-        if strcmp(f.ic,'C8'), f.comrat = char(h(at:at+3)); at = at+4; end
+        assert(any(strcmp(f.ic,{'NC','C5','C8'})), 'oracle:Compression', 'Unsupported compression.');
+        if ~strcmp(f.ic,'NC'), f.comrat = char(h(at:at+3)); at = at+4; end
         bands = number(h,at,1);
         at = at+1;
         if bands == 0, bands = number(h,at,5); at = at+5; end
@@ -77,17 +77,18 @@ function result = inspectContainer(filename)
     end
     result.allTRE = [resolve(result.tres, result.overflow, result.des, 'XHD', 0) ...
         resolve(result.userTRE, result.userOverflow, result.des, 'UDHD', 0)];
-    pointers = [result.overflow result.userOverflow];
+    pointers = [result.overflow result.userOverflow zeros(1, ...
+        2 * numel(result.images) + numel(result.texts))];
     for k = 1:numel(result.images)
         segment = result.images(k);
         result.images(k).allTRE = [resolve(segment.tres, segment.overflow, result.des, 'IXSHD', k) ...
             resolve(segment.userTRE, segment.userOverflow, result.des, 'UDID', k)];
-        pointers = [pointers segment.overflow segment.userOverflow]; %#ok<AGROW>
+        pointers(2*k + (1:2)) = [segment.overflow segment.userOverflow];
     end
     for k = 1:numel(result.texts)
         segment = result.texts(k);
         result.texts(k).allTRE = resolve(segment.tres, segment.overflow, result.des, 'TXSHD', k);
-        pointers(end+1) = segment.overflow;
+        pointers(2 + 2*numel(result.images) + k) = segment.overflow;
     end
     for k = 1:numel(result.des)
         if strcmp(result.des(k).fields.desid, 'TRE_OVERFLOW')
@@ -145,7 +146,9 @@ function value = records(bytes)
         assert(cursor+10 <= numel(bytes), 'oracle:TRE', 'Truncated TRE envelope.');
         size = number(bytes,cursor+6,5);
         assert(size >= 1 && size <= 99985 && cursor+10+size <= numel(bytes), 'oracle:TRE', 'Truncated or oversized TRE.');
-        value(end+1) = struct('tag', char(bytes(cursor:cursor+5)), 'payload', bytes(cursor+11:cursor+10+size));
+        record = struct('tag', char(bytes(cursor:cursor+5)), ...
+            'payload', bytes(cursor+11:cursor+10+size));
+        value(end+1) = record; %#ok<AGROW>
         cursor = cursor+11+size;
     end
 end

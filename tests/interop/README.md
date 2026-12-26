@@ -17,7 +17,11 @@ $env:PYTHONPATH = 'artifacts/interop-python'
 python tests/interop/generate.py tests/data/reference --encoder $env:NFX_OPENJPEG
 ```
 
-Omit the entire `--encoder` option for NC only. Otherwise supply the
+Omit all encoder options for NC only. Use `--cjpeg` with the path to
+libjpeg-turbo 3.2.2 cjpeg to add a C5 file containing 8-, 10-, 12-, 14-
+and 16-bit MONO and 8-bit RGB imagery. Python constructs NITF APP6 and
+assembles independently compressed blocks with seven predictors and restarts.
+To add JPEG2000, use `--encoder` with the
 path to OpenJPEG 2.5.4 `opj_compress`. The generator creates a three-image
 file with 16-bit monochrome, RGB and an image smaller than one block.
 The optional file has lossless NPJE and EPJE images. The CLI encodes the
@@ -63,7 +67,7 @@ shows the fields. Replace each digest with 64 lowercase hexadecimal digits.
   and no storage padding. Vary row fastest, then column, band and frame.
   Serialize uint16 values low byte first. Use known source arrays or
   independent reference decodes to produce these hashes.
-- Use `NC`, `NPJE` or `EPJE` for `profile`. The tests compare metadata-only,
+- Use `NC`, `C5`, `NPJE` or `EPJE` for `profile`. The tests compare metadata-only,
   deferred selected and full reads, original compressed snapshots, native
   classes, dimensions, every sample through its digest and rewritten bytes.
   No data is uploaded. Test output files use a temporary folder.

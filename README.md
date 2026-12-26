@@ -69,12 +69,12 @@ else
 end
 ```
 
-The bounded reader supports the layouts NFX writes: native still/motion
-pixels, multiple images, text, TREs/wrappers/overflow, generic and typed sensor
-DESs, and existing lossless NPJE/EPJE segments. MATLAB decoding is a supported
-path with or without the optional MEX. Use `JPEG2000Backend='matlab'` to select
-it explicitly. The default uses the MEX when installed and MATLAB otherwise.
-Reading and unchanged-codestream rewriting require no OpenJPEG encoder.
+The bounded reader supports native still and motion pixels, multiple images,
+text, TREs, wrappers, overflow, generic and typed sensor DESs, lossless
+NPJE/EPJE, and [predictive lossless JPEG](READING.md#predictive-lossless-jpeg)
+segments. Use `Backend="matlab"` to select MATLAB explicitly. The default
+prefers an installed MEX and otherwise uses MATLAB. Reading and rewriting
+unchanged compressed samples require no encoder.
 
 `File.read` loads headers, TREs, text and DESs by default, skipping image
 payloads. Use `readAll=true` or `readSegment=[1 2]` to retain selected pixels.
