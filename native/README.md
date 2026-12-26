@@ -3,9 +3,16 @@
 Add only `src` to the MATLAB path. MATLAB decoding is always available with
 `Backend="matlab"`. See [reader options](../READING.md#decoder-selection).
 The standalone C++17 library reads unsigned 8- and 16-bit NC blocks and
-predictive lossless JPEG. It returns column-major image data. The gateway
+predictive lossless JPEG (C5 and M5). It returns column-major image data. The gateway
 owns MATLAB arrays. Header and TRE interpretation, validation and creation
 of NFX objects stay in MATLAB.
+
+For C5 and M5, MATLAB validates the block directory and any mask table.
+Native workers decode separate blocks into disjoint output rectangles.
+The caller participates in the thread budget. The gateway starts no more
+workers than the block count, hardware concurrency or requested `Threads`.
+Workers use private codec state and make no MATLAB API calls. Failures
+discard the whole output and report the earliest failed block in file order.
 
 ## Windows MEX
 

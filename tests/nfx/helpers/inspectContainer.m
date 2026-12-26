@@ -31,7 +31,7 @@ function result = inspectContainer(filename)
         f.icom = reshape(char(h(at:at+80*comments-1)),80,comments).';
         at = at+80*comments;
         f.ic = char(h(at:at+1)); at = at+2; f.comrat = '';
-        assert(any(strcmp(f.ic,{'NC','C5','C8'})), 'oracle:Compression', 'Unsupported compression.');
+        assert(any(strcmp(f.ic,{'NC','C5','M5','C8'})), 'oracle:Compression', 'Unsupported compression.');
         if ~strcmp(f.ic,'NC'), f.comrat = char(h(at:at+3)); at = at+4; end
         bands = number(h,at,1);
         at = at+1;

@@ -1,5 +1,6 @@
 #include "nfx/reader.hpp"
 #include "jpeg_validation.hpp"
+#include "parallel.hpp"
 
 #include <turbojpeg.h>
 
@@ -64,6 +65,16 @@ void copy_block(Out* target, const Layout& h, const JPEGBlock& block, Position p
     }
 }
 
+template<class T>
+void fill_block(T* target, const Layout& h, Position p, std::size_t value) {
+    for (std::size_t b = 0; b < h.bands; ++b) {
+        for (std::size_t c = 0; c < p.columns; ++c) {
+            T* dst = target + p.row + (p.column + c + b * h.columns) * h.rows;
+            std::fill_n(dst, p.rows, static_cast<T>(value));
+        }
+    }
+}
+
 void decode_block(Bytes src, const Layout& h, const JPEGBlock& block, Position p,
                   Output output) {
     auto decoder = header(src, h, block);
@@ -103,9 +114,17 @@ Shape plan_jpeg(Bytes input, const Layout& h, JPEGIndex index, std::size_t max_s
     const auto count = product(blocks(h.rows, h.block_rows), blocks(h.columns, h.block_columns));
     if (count != index.count)
         throw Error(ErrorCode::malformed, "JPEG block count disagrees with the image grid.");
-    std::size_t end = 0;
+    if (index.data_offset > input.size || (index.data_offset && index.data_offset < 10) ||
+        (!index.data_offset && index.fill) || index.fill >= (std::size_t{1} << h.precision))
+        throw Error(ErrorCode::malformed, "Invalid JPEG mask length or fill value.");
+    std::size_t end = index.data_offset;
     for (std::size_t k = 0; k < count; ++k) {
         const auto& b = index.data[k];
+        if (!b.length && index.data_offset) {
+            if (b.rows || b.columns || b.offset)
+                throw Error(ErrorCode::malformed, "Invalid omitted JPEG block.");
+            continue;
+        }
         const auto p = position(h, k);
         const auto src = input.subspan(b.offset, b.length);
         if (b.offset != end || (b.rows != p.rows && b.rows != h.block_rows) ||
@@ -123,12 +142,18 @@ Shape plan_jpeg(Bytes input, const Layout& h, JPEGIndex index, std::size_t max_s
 }
 
 void decode_jpeg(Bytes input, const Layout& h, JPEGIndex index,
-                 std::size_t max_samples, Output output) {
+                 std::size_t max_samples, Output output, std::size_t threads) {
     plan_jpeg(input, h, index, max_samples).validate(output);
-    for (std::size_t k = 0; k < index.count; ++k) {
+    detail::parallel_for(index.count, threads, [&](std::size_t k) {
         const auto& b = index.data[k];
-        decode_block(input.subspan(b.offset, b.length), h, b, position(h, k), output);
-    }
+        const auto p = position(h, k);
+        if (b.length)
+            decode_block(input.subspan(b.offset, b.length), h, b, p, output);
+        else if (h.precision <= 8)
+            fill_block(static_cast<std::uint8_t*>(output.data), h, p, index.fill);
+        else
+            fill_block(static_cast<std::uint16_t*>(output.data), h, p, index.fill);
+    });
 }
 
 } // namespace nfx

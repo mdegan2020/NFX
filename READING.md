@@ -137,7 +137,7 @@ raw physical `tre_records` are unchanged.
 | Text | Supported STA text and subheaders, including text-only files |
 | Generic DESs | Exact payload and supported subheader bytes; no semantic claim about arbitrary registered data |
 | GLAS/GFM DESs | Typed CSATTB, CSEPHB, CSSFAB and CSCSDB layouts already supported by the writer |
-| Predictive JPEG | Single-frame C5 MONO B and RGB P with embedded Huffman tables |
+| Predictive JPEG | Single-frame C5 and M5 MONO B and RGB P with embedded Huffman tables |
 | JPEG2000 | Existing lossless NPJE/EPJE C8 output, including single motion frames |
 | Collections | Original-resolution NC and single-frame C8 MIE collections, explicit members, manifests, quick looks and unavailable blocks |
 
@@ -245,7 +245,7 @@ if ok
 end
 ```
 
-For C5, NFX reads 2–16 bit unsigned MONO (`IMODE=B`) and three-component
+For C5 and M5, NFX reads 2–16 bit unsigned MONO (`IMODE=B`) and three-component
 8-bit RGB (`IMODE=P`). It returns `uint8` for up to eight bits and `uint16`
 otherwise. NBPP, ABPP, PJUST and the numeric samples are preserved. Block
 dimensions of zero denote the full image extent along that axis. Edge
@@ -273,10 +273,49 @@ After loading, `image.compression` is an `nfx.LosslessJPEG` value. Its
 `codestream` contains every original image data byte. Its `info` lists
 zero-based byte offsets, lengths, predictors, point transforms and restart
 intervals in block order. Metadata edits can reuse those bytes while the
-encoding fields and component layout remain unchanged. NFX has no C5
+encoding fields and component layout remain unchanged. NFX has no C5 or M5
 encoder. `image = image.uncompress()` or assigning `image.data` selects NC.
 When a left-justified sample needs a wider NC container, NFX keeps its
 numeric value, sets PJUST to R and uses the old NBPP as ABPP.
+
+The optional native reader distributes independent blocks over up to
+`Threads` workers (default 4). The MATLAB decoder reads blocks serially.
+Both return the same full-size significant pixel array in image order.
+
+### M5 image data masks
+
+```matlab
+[file, ok, status] = nfx.File.read('masked.ntf', readSegment=1);
+if ok
+    image = file.images(1);
+    mask = image.compression.info.mask;
+    missing = image.padMask();
+    values = image.data;
+    valid = values(~missing);  % Monochrome example
+end
+```
+
+`padMask()` returns a logical rows-by-columns array. It marks all
+significant pixels in omitted blocks. The reader fills those pixels with
+the declared TPXCD, or zero when no code is present. In stored blocks,
+only those flagged by a TMR are searched for TPXCD. An RGB pixel must
+match the code in every band. Ordinary zero-valued data in unmarked blocks
+remain valid. The mask excludes block padding outside NROWS and NCOLS.
+Calling the method on a deferred M5 image loads it temporarily. Other
+encodings return an all-false mask.
+The helper checks `MaxPixels` before allocating the logical array and
+honors `MemoryWarningBytes`. With deferred M5 data the temporary image
+read also applies the sample limit to all bands. The reader rejects
+an empty pad table or a flagged block with no matching significant pixel.
+
+Following JBP 2025.1 sections 5.12 and 5.13.3–5.13.4, `mask` keeps the
+header fields and zero-based BMR and TMR values relative to IMDATOFF,
+including the unsigned `0xFFFFFFFF` sentinel. The pad code is numeric
+with its byte-container padding removed according to PJUST. The logical
+vectors `omitted` and `hasPad` follow row-major block order. The snapshot
+uses NaN offsets and zero lengths for omitted blocks. A rewrite keeps the
+original mask bytes. Save the mask first if converting to NC or replacing
+pixels, as both operations discard the encoding snapshot and mask.
 
 ## JPEG2000
 
@@ -391,8 +430,9 @@ for later file/segment reads, including temporary `.data` access.
 
 Estimates include retained native arrays, retained compressed streams, known
 metadata buffers and space for one segment's payload and native-size copy.
-Predictive JPEG also budgets the retained block directory, temporary
-block plan and space for a fully padded decoded block.
+Predictive JPEG also budgets the retained directory, M5 mask tables,
+temporary plans and space for a fully padded block per requested worker,
+up to the block count. Hardware concurrency can lower actual usage.
 Skipped pixels are excluded. Collection estimates accumulate across members.
 Codec workspace, MATLAB overhead, caller-held copies and other applications
 can increase actual memory use. Warnings are advisory estimates, not an

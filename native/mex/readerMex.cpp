@@ -54,8 +54,11 @@ std::vector<nfx::JPEGBlock> jpeg_index(const mxArray* value) {
     std::vector<nfx::JPEGBlock> blocks(mxGetN(value));
     const auto* p = mxGetDoubles(value);
     for (auto& block : blocks) {
-        block = {p[0] == 0 ? 0 : integer(p[0]), integer(p[1]),
-                 integer(p[2], 65535), integer(p[3], 65535)};
+        if (p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 0)
+            block = {};
+        else
+            block = {p[0] == 0 ? 0 : integer(p[0]), integer(p[1]),
+                     integer(p[2], 65535), integer(p[3], 65535)};
         p += 4;
     }
     return blocks;
@@ -84,7 +87,7 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
     }
     if (std::strcmp(op, "info") == 0) {
         require(count == 1, "info takes no arguments.");
-        result = mxCreateString("nfx-reader/2");
+        result = mxCreateString("nfx-reader/3");
         return;
     }
     if (std::strcmp(op, "nc") == 0) {
@@ -98,18 +101,23 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
         return;
     }
     if (std::strcmp(op, "jpeg") == 0) {
-        require(count == 5, "jpeg requires bytes, layout, MaxPixels and a block index.");
+        require(count == 6, "jpeg requires bytes, layout, MaxPixels, index and mask/thread options.");
         const auto src = bytes(args[1]);
         const auto h = layout(args[2]);
         const auto limit = integer(numbers(args[3], 1)[0]);
+        const auto* opts = numbers(args[5], 3);
+        const auto first = opts[0] == 0 ? 0 : integer(opts[0], 4294967295.0);
+        const auto fill = opts[1] == 0 ? 0 : integer(opts[1], 65535);
+        const auto threads = integer(opts[2], 2147483647);
         nfx::Shape shape{};
         {
             const auto blocks = jpeg_index(args[4]);
-            shape = nfx::plan_jpeg(src, h, {blocks.data(), blocks.size()}, limit);
+            shape = nfx::plan_jpeg(src, h, {blocks.data(), blocks.size(), first, fill}, limit);
         }
         result = allocate(shape);
         const auto blocks = jpeg_index(args[4]);
-        nfx::decode_jpeg(src, h, {blocks.data(), blocks.size()}, limit, output(result));
+        nfx::decode_jpeg(src, h, {blocks.data(), blocks.size(), first, fill},
+                         limit, output(result), threads);
         return;
     }
     throw Error(ErrorCode::invalid, "Unknown native reader operation.");

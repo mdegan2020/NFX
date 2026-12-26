@@ -68,6 +68,10 @@ function checkImage(image, ref)
     assert(isequal(size(data, 1:4), [ref.rows ref.columns ref.bands ref.frames]) && ...
         isa(data, ref.pixelClass) && strcmp(readerDigest(data), ref.pixels), ...
         'oracle:Pixels', 'Native pixel mismatch for %s.', ref.iid1);
+    if isfield(ref, 'padMask') && ~isempty(ref.padMask)
+        assert(strcmp(readerDigest(uint8(image.padMask())), ref.padMask), ...
+            'oracle:PadMask', 'Invalid JPEG pad mask for %s.', ref.iid1);
+    end
     if strcmp(ref.ic, 'NC')
         assert(isempty(image.compression) && strcmp(ref.profile, 'NC'));
     else

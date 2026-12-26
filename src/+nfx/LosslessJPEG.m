@@ -1,10 +1,12 @@
 classdef LosslessJPEG
     %LosslessJPEG - Immutable predictive JPEG snapshot from a NITF image
-    %   IMAGE.compression returns this value after reading C5 pixels.
+    %   IMAGE.compression returns this value after reading C5 or M5 pixels.
     %   CODESTREAM contains the complete original image payload. INFO
     %   describes the stored blocks in row-major block order, with
-    %   zero-based offsets from the start of CODESTREAM. Metadata edits
-    %   can reuse this snapshot. Assigning DATA drops it.
+    %   zero-based offsets from the start of CODESTREAM. Omitted blocks
+    %   have NaN offsets and length zero. INFO.mask retains the M5 offset
+    %   tables, pad code and per-block flags. See ImageSegment.padMask.
+    %   Metadata edits can reuse this snapshot. Assigning DATA drops it.
     %
     %   See also nfx.ImageSegment, nfx.File.read, nfx.JPEG2000
 

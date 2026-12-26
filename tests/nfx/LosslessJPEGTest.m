@@ -248,11 +248,12 @@ classdef LosslessJPEGTest < NfxTest
                     directory.', [NaN; 1; 1; 1], [0; numel(stream); 6; 11], ...
                     [1; numel(stream); 7; 11]}
                 [pixels, code, ~, ~] = nfx.internal.readerMex( ...
-                    'jpeg', stream, args, 77, value{1});
+                    'jpeg', stream, args, 77, value{1}, [0 0 1]);
                 t.verifyEmpty(pixels);
                 t.verifyNotEqual(code, 'OK');
             end
-            [pixels, code, ~, ~] = nfx.internal.readerMex('jpeg', stream, args, 76, directory);
+            [pixels, code, ~, ~] = nfx.internal.readerMex( ...
+                'jpeg', stream, args, 76, directory, [0 0 1]);
             t.verifyEmpty(pixels); t.verifyEqual(code, 'ResourceLimit');
         end
     end

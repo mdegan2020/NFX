@@ -58,7 +58,7 @@ void test(int precision, int bands, int predictor) {
     const auto shape = plan_jpeg(input, h, index, 1000);
     std::vector<T> values(shape.samples());
     Output output{values.data(), shape.bytes()};
-    decode_jpeg(input, h, index, shape.samples(), output);
+    decode_jpeg(input, h, index, shape.samples(), output, 4);
     for (std::size_t i = 0; i < values.size(); ++i) {
         const auto r = i % 15, c = i / 15 % 19, b = i / (15 * 19);
         expect(values[i] == plane[((r % 9) * 11 + c % 11) * bands + b]);
@@ -76,6 +76,51 @@ void test(int precision, int bands, int predictor) {
     directory[3].rows = 6;
     fails([&] { plan_jpeg(input, h, index, 1000); });
     directory[3].rows = 9;
+    fails([&] { decode_jpeg(input, h, index, 1000, output, 0); });
+
+    // Independently supplied M5 mask with opposite corners omitted.
+    std::vector<unsigned char> masked(48, 0);
+    std::vector<JPEGBlock> plan(4);
+    for (int k : {1, 2}) {
+        plan[k] = {masked.size(), length, 9, 11};
+        masked.insert(masked.end(), raw, raw + length);
+    }
+    Bytes data{masked.data(), masked.size()};
+    JPEGIndex sparse{plan.data(), plan.size(), 48, mask};
+    decode_jpeg(data, h, sparse, 1000, output, 8);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto r = i % 15, c = i / 15 % 19, b = i / (15 * 19);
+        const auto expected = (r < 9) == (c < 11)
+            ? mask : plane[((r % 9) * 11 + (c % 11)) * bands + b];
+        expect(values[i] == expected);
+    }
+    plan[0].offset = 1;
+    fails([&] { plan_jpeg(data, h, sparse, 1000); });
+    plan[0].offset = 0;
+    ++sparse.fill;
+    fails([&] { plan_jpeg(data, h, sparse, 1000); });
+    --sparse.fill;
+    ++sparse.data_offset;
+    fails([&] { plan_jpeg(data, h, sparse, 1000); });
+    --sparse.data_offset;
+    // Both entropy streams are damaged. The diagnostic must name the
+    // first stored block regardless of how the workers are scheduled.
+    for (int k : {1, 2}) {
+        auto at = plan[k].offset + 2;
+        while (at + 4 < plan[k].offset + length && masked[at + 1] != 0xda)
+            at += 2 + masked[at + 2] * 256 + masked[at + 3];
+        expect(at + 4 < plan[k].offset + length);
+        at += 2 + masked[at + 2] * 256 + masked[at + 3];
+        expect(at + 2 < plan[k].offset + length);
+        masked[at] = 255;
+        masked[at + 1] = 217;
+    }
+    try {
+        decode_jpeg(data, h, sparse, 1000, output, 4);
+        throw std::runtime_error("Accepted incorrect entropy data.");
+    } catch (const Error& e) {
+        expect(e.offset == plan[1].offset);
+    }
     payload.back() = 0;
     fails([&] { plan_jpeg(input, h, index, 1000); });
 }

@@ -21,6 +21,9 @@ Omit all encoder options for NC only. Use `--cjpeg` with the path to
 libjpeg-turbo 3.2.2 cjpeg to add a C5 file containing 8-, 10-, 12-, 14-
 and 16-bit MONO and 8-bit RGB imagery. Python constructs NITF APP6 and
 assembles independently compressed blocks with seven predictors and restarts.
+The same option creates a second file with M5 12- and 16-bit monochrome
+and 8-bit RGB segments. jbpy writes the block and pad masks. Each image
+omits the first and last block and includes pad pixels in stored blocks.
 To add JPEG2000, use `--encoder` with the
 path to OpenJPEG 2.5.4 `opj_compress`. The generator creates a three-image
 file with 16-bit monochrome, RGB and an image smaller than one block.
@@ -67,7 +70,10 @@ shows the fields. Replace each digest with 64 lowercase hexadecimal digits.
   and no storage padding. Vary row fastest, then column, band and frame.
   Serialize uint16 values low byte first. Use known source arrays or
   independent reference decodes to produce these hashes.
-- Use `NC`, `C5`, `NPJE` or `EPJE` for `profile`. The tests compare metadata-only,
+- Optional `padMask` covers a logical image in column-major order, one
+  byte per pixel (1 for omitted or padded, 0 otherwise). For mixed files
+  use an empty string on other images to keep a common record structure.
+- Use `NC`, `C5`, `M5`, `NPJE` or `EPJE` for `profile`. The tests compare metadata-only,
   deferred selected and full reads, original compressed snapshots, native
   classes, dimensions, every sample through its digest and rewritten bytes.
   No data is uploaded. Test output files use a temporary folder.

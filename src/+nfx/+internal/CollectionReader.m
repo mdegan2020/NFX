@@ -78,7 +78,8 @@ classdef (Hidden) CollectionReader
                         'Aggregate collection file bytes exceed MaxBytes.', filename); return
                 end
                 images = file.images;
-                [native, workspace, count] = nfx.internal.imageReadMemory(images, 1:numel(images));
+                [native, workspace, count] = nfx.internal.imageReadMemory( ...
+                    images, 1:numel(images), decoder);
                 if count > maxPixels - samples
                     status = problem('ResourceLimit', ...
                         'Aggregate decoded image samples exceed MaxPixels.', filename); return

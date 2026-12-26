@@ -1,0 +1,6 @@
+function value = useNativeJPEG(decoder, height, width)
+    %useNativeJPEG - Select a decoder before allocating block workspaces
+    value = strcmp(decoder.backend, 'native') || ...
+        (strcmp(decoder.backend, 'auto') && max(width, height) <= 65500 && ...
+        nfx.internal.hasNativeReader());
+end

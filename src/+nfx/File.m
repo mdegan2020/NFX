@@ -726,8 +726,12 @@ classdef File
                     'nonnegative MemoryWarningBytes (Inf allowed), and valid decoder options.'];
                 return
             end
+            decoders = repmat(nfx.internal.readerDefaults(), 1, numel(obj.imageValues));
+            for k = indices
+                decoders(k) = obj.imageValues(k).readDecoder(options);
+            end
             [retained, workspace, samples, encoded] = ...
-                nfx.internal.imageReadMemory(obj.imageValues, indices);
+                nfx.internal.imageReadMemory(obj.imageValues, indices, decoders);
             if samples > options.MaxPixels || encoded > options.MaxBytes
                 status.code = 'ResourceLimit';
                 status.message = sprintf(['Selected read retains %.0f samples (MaxPixels %.0f) ' ...

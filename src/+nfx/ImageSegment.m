@@ -16,6 +16,7 @@ classdef ImageSegment
     %       compress  - Capture an experimental lossless OpenJPEG encoding
     %       uncompress - Restore native uncompressed storage
     %       read      - Return a value retaining deferred source pixels
+    %       padMask   - Identify omitted and padded pixels of an M5 image
     %
     %   ImageSegment properties:
     %       data     - Native pixels; deferred access loads a temporary copy
@@ -1785,7 +1786,7 @@ classdef ImageSegment
                     status.message = 'Run buildNativeReader or select Backend="matlab".';
                     return
                 end
-                [retained, workspace] = nfx.internal.imageReadMemory(obj, 1);
+                [retained, workspace] = nfx.internal.imageReadMemory(obj, 1, decoder);
                 nfx.internal.warnMemory(retained + workspace, options.MemoryWarningBytes);
             end
             [bytes, ok, status] = nfx.internal.loadImageSource(source, options.MaxBytes);
@@ -1848,6 +1849,54 @@ classdef ImageSegment
                     obj(k).number_frames, obj(k).pixelsLoaded);
             end
         end
+        function value = padMask(obj, options)
+            %PADMASK - Return a logical rows-by-columns mask of M5 fill
+            %   TRUE denotes an omitted block or a pad pixel in a block
+            %   flagged by TMR. An RGB pixel must match TPXCD in all bands.
+            %   Deferred M5 pixels load temporarily. Other encodings return
+            %   an all-false mask. Read explicitly first to retain pixels.
+            %   MaxPixels and MemoryWarningBytes default to the read limits
+            %   of a deferred source, otherwise FLINTMAX and 4 GiB.
+            arguments
+                obj (1,1) nfx.ImageSegment
+                options.MaxPixels = obj.source.maxPixels
+                options.MemoryWarningBytes = obj.source.memoryWarningBytes
+            end
+            if ~nfx.internal.validReadLimit(options.MaxPixels) || ...
+                    ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes)
+                error('nfx:InvalidInput', 'Check MaxPixels and MemoryWarningBytes.');
+            end
+            h = obj.header;
+            count = h.nrows * h.ncols;
+            if count > options.MaxPixels
+                error('nfx:ReadPixels', 'ResourceLimit. Mask pixels exceed MaxPixels.');
+            end
+            threshold = options.MemoryWarningBytes;
+            if ~strcmp(h.ic, 'M5')
+                nfx.internal.warnMemory(count, threshold);
+                value = false(h.nrows, h.ncols);
+                return
+            end
+            if ~obj.pixelsLoaded
+                [obj, ok, status] = obj.read(MaxPixels=options.MaxPixels, ...
+                    MemoryWarningBytes=max(0, threshold - count));
+                if ~ok, error('nfx:ReadPixels', '%s: %s', status.code, status.message); end
+            else
+                nfx.internal.warnMemory(count, threshold);
+            end
+            spec = obj.lossless.info;
+            mask = spec.mask;
+            value = false(spec.rows, spec.columns);
+            for k = find(mask.omitted | mask.hasPad)
+                [rows, cols] = nfx.internal.jpegBlockBounds(spec, k);
+                if mask.omitted(k)
+                    value(rows, cols) = true;
+                else
+                    value(rows, cols) = all(obj.pixels(rows, cols, :) == mask.tpxcd, 3);
+                end
+            end
+        end
+
         function value = get.compression(obj)
             %get.compression - Return the immutable encoding snapshot
             value = obj.compressed;
@@ -1959,6 +2008,11 @@ classdef ImageSegment
     end
 
     methods (Access = ?nfx.File)
+        function value = readDecoder(obj, options)
+            %readDecoder - Resolve per-image preferences before memory planning
+            value = nfx.internal.readerOptions(options, nfx.internal.sourceDecoder(obj.source));
+        end
+
         function value = hasDeferredPixels(obj) %#codegen
             %hasDeferredPixels - Distinguish a source from an empty new image
             value = ~isempty(obj.source.path);

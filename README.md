@@ -71,8 +71,9 @@ end
 
 The bounded reader supports native still and motion pixels, multiple images,
 text, TREs, wrappers, overflow, generic and typed sensor DESs, lossless
-NPJE/EPJE, and [predictive lossless JPEG](READING.md#predictive-lossless-jpeg)
-segments. Use `Backend="matlab"` to select MATLAB explicitly. The default
+NPJE/EPJE, and [C5 and M5 predictive JPEG](READING.md#predictive-lossless-jpeg)
+segments. Use `image.padMask()` to identify missing or padded M5 pixels.
+Use `Backend="matlab"` to select MATLAB explicitly. The default
 prefers an installed MEX and otherwise uses MATLAB. Reading and rewriting
 unchanged compressed samples require no encoder.
 

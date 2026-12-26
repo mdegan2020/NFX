@@ -6,6 +6,7 @@ Pixel digests cover native samples in MATLAB array order, little endian.
 
 import argparse
 import hashlib
+import io
 import json
 import struct
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 import jbpy
+from jbpy.image_data import MaskTable
 
 
 def sha(data):
@@ -74,7 +76,25 @@ def jpeg2000(pixels, rows, cols, bits, encoder, profile, header):
     return data
 
 
-def predictive(sample, rows, cols, height, width, bands, bits, encoder):
+def mask_table(header, bits, fill, chunks, padded):
+    table = MaskTable("data", header)
+    size = (bits + 7) // 8
+    table["TPXCDLNTH"].value = bits
+    table["TPXCD"].value = fill.to_bytes(size, "big")
+    table["BMRLNTH"].value = 4
+    table["TMRLNTH"].value = 4
+    table["IMDATOFF"].value = 10 + size + len(chunks) * 8
+    cursor = 0
+    for i, block in enumerate(chunks):
+        table[table.bmr_name(i, 0)].value = cursor if block else 0xFFFFFFFF
+        table[table.tmr_name(i, 0)].value = cursor if i in padded else 0xFFFFFFFF
+        cursor += len(block)
+    out = io.BytesIO()
+    table.dump(out)
+    return out.getvalue()
+
+
+def predictive(sample, rows, cols, height, width, bands, bits, encoder, omitted):
     across = (cols + width - 1) // width
     down = (rows + height - 1) // height
     color = int(bands == 3)
@@ -82,11 +102,15 @@ def predictive(sample, rows, cols, height, width, bands, bits, encoder):
                        b"P" if color else b"B", across, down, color,
                        bits, 0, 14, 0, color, bits, 1, 1, 0)
     chunks = []
+    first = True
     with tempfile.TemporaryDirectory() as tmp:
         raw = Path(tmp) / "block.pnm"
         stream = Path(tmp) / "block.jpg"
         for y in range(0, rows, height):
             for x in range(0, cols, width):
+                if len(chunks) in omitted:
+                    chunks.append(b"")
+                    continue
                 pixels = b"".join(sample(y + r, x + c, b).to_bytes((bits + 7) // 8, "big")
                                   for r in range(height) for c in range(width)
                                   for b in range(bands))
@@ -107,8 +131,9 @@ def predictive(sample, rows, cols, height, width, bands, bits, encoder):
                 pos = 2
                 while data[pos:pos + 2] in (b"\xff\xe0", b"\xff\xee"):
                     pos += 2 + struct.unpack_from(">H", data, pos + 2)[0]
-                chunks.append(data[:2] + (b"" if chunks else app6) + data[pos:])
-    return b"".join(chunks)
+                chunks.append(data[:2] + (app6 if first else b"") + data[pos:])
+                first = False
+    return chunks
 
 
 def make_image(segment, index, spec, encoder):
@@ -125,16 +150,28 @@ def make_image(segment, index, spec, encoder):
                   NBPP=bits, IDLVL=index)
     for field, value in fields.items():
         h[field].value = value
-    if ic == "C5":
+    if ic in ("C5", "M5"):
         h["COMRAT"].value = "00.0"
         h["IMODE"].value = "P" if bands == 3 else "B"
     for n, label in enumerate("M" if bands == 1 else "RGB", 1):
         h[f"IREPBAND{n:05d}"].value = label
 
+    masked = ic == "M5"
+    omitted = {0, across * down - 1} if masked else set()
+    padded = {1, across} if masked else set()
+    fill = (1 << bits) - 1
+
+    def is_pad(row, col):
+        block = (row // height) * across + col // width
+        return block in omitted or (block in padded and row % height == col % width)
+
     def sample(row, col, band):
         if row >= rows or col >= cols:
             return 0
-        return (251 * row + 37 * col + 103 * band + 19 * index + row * col) % (1 << bits)
+        if masked and is_pad(row, col):
+            return fill
+        limit = fill if masked else 1 << bits
+        return (251 * row + 37 * col + 103 * band + 19 * index + row * col) % limit
 
     # Hash by column, independently of the row-major wire traversal below.
     size = (bits + 7) // 8
@@ -144,16 +181,21 @@ def make_image(segment, index, spec, encoder):
         data = b"".join(sample(y + r, x + c, b).to_bytes(bits // 8, "big")
                         for y in range(0, rows, height) for x in range(0, cols, width)
                         for b in range(bands) for r in range(height) for c in range(width))
-    elif ic == "C5":
-        data = predictive(sample, rows, cols, height, width, bands, bits, encoder)
+    elif ic in ("C5", "M5"):
+        chunks = predictive(sample, rows, cols, height, width, bands, bits, encoder, omitted)
+        prefix = mask_table(h, bits, fill, chunks, padded) if masked else b""
+        data = prefix + b"".join(chunks)
     else:
         raw = b"".join(sample(r, c, 0).to_bytes(bits // 8, "big")
                        for r in range(rows) for c in range(cols))
         data = jpeg2000(raw, rows, cols, bits, encoder, profile, h)
     segment["Data"].size = len(data)
-    return data, dict(iid1=name, ic=ic, rows=rows, columns=cols, bands=bands, frames=1,
-                      abpp=bits, nbpp=bits, pixelClass=f"uint{8 * size}", pixels=sha(expected),
-                      stored=sha(data), profile=profile)
+    ref = dict(iid1=name, ic=ic, rows=rows, columns=cols, bands=bands, frames=1,
+               abpp=bits, nbpp=bits, pixelClass=f"uint{8 * size}", pixels=sha(expected),
+               stored=sha(data), profile=profile)
+    if masked:
+        ref["padMask"] = sha(bytes(is_pad(r, c) for c in range(cols) for r in range(rows)))
+    return data, ref
 
 
 def make_file(path, specs, encoder):
@@ -195,6 +237,10 @@ def main():
             (27, 39, 1, 8, "C5"), (14, 31, 1, 10, "C5"),
             (31, 40, 1, 12, "C5"), (9, 13, 1, 14, "C5"),
             (35, 38, 1, 16, "C5"), (19, 29, 3, 8, "C5"),
+        ], args.cjpeg))
+        files.append(make_file(folder / "masked.ntf", [
+            (27, 39, 1, 12, "M5"), (19, 29, 3, 8, "M5"),
+            (31, 40, 1, 16, "M5"),
         ], args.cjpeg))
     manifest = dict(version=1, producer="jbpy", files=files)
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",

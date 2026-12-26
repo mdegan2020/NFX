@@ -55,16 +55,20 @@ void decode_nc(Bytes input, const Layout& layout, std::size_t max_samples,
 
 // Row-major NITF block directory. Each entry describes an entire SOI..EOI
 // frame, including stored padding, with offsets relative to the segment.
+// A zero-initialized entry denotes an omitted M5 block. The NITF layer
+// validates the mask table and supplies its size and decoded fill value.
 struct JPEGBlock {
     std::size_t offset, length, rows, columns;
 };
 struct JPEGIndex {
     const JPEGBlock* data;
     std::size_t count;
+    std::size_t data_offset = 0;
+    std::size_t fill = 0;
 };
 Shape plan_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
                 std::size_t max_samples);
 void decode_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
-                 std::size_t max_samples, Output output);
+                 std::size_t max_samples, Output output, std::size_t threads = 1);
 
 } // namespace nfx
