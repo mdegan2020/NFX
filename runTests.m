@@ -12,6 +12,7 @@ function results = runTests(options)
     %   The 20-frame test retains several GB and requires OpenJPEG.
     %   OpenJPEGMex=true includes tests for a built in-memory MEX backend.
     %   Supply both options to include cross-backend interoperability tests.
+    %   Corpus=MANIFEST enables local reference files with independent hashes.
     %
     %   See also runtests, matlab.unittest.TestRunner
     arguments
@@ -19,6 +20,7 @@ function results = runTests(options)
         options.OpenJPEG {mustBeTextScalar} = getenv('NFX_OPENJPEG')
         options.OpenJPEGMex (1,1) logical = false
         options.LargeData (1,1) logical = false
+        options.Corpus {mustBeTextScalar} = ''
     end
     root = fileparts(mfilename('fullpath'));
     runner = matlab.unittest.TestRunner.withTextOutput;
@@ -27,6 +29,15 @@ function results = runTests(options)
     previous = getenv('NFX_OPENJPEG');
     restoreEnvironment = onCleanup(@() setenv('NFX_OPENJPEG',previous));
     setenv('NFX_OPENJPEG',char(options.OpenJPEG));
+    previousCorpus = getenv('NFX_TEST_CORPUS');
+    restoreCorpus = onCleanup(@() setenv('NFX_TEST_CORPUS', previousCorpus));
+    if strlength(options.Corpus) == 0
+        suite = suite.selectIf(~matlab.unittest.selectors.HasTag('ExternalCorpus'));
+    else
+        assert(isfile(options.Corpus), 'nfx:TestCorpus', 'Missing corpus manifest.');
+        entry = dir(options.Corpus);
+        setenv('NFX_TEST_CORPUS', fullfile(entry.folder, entry.name));
+    end
     if strlength(options.OpenJPEG) == 0
         suite = suite.selectIf(~matlab.unittest.selectors.HasTag('OpenJPEG'));
         fprintf(['Optional OpenJPEG tests excluded; supply ' ...

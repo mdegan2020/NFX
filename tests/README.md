@@ -9,6 +9,9 @@ Base MATLAB supplies `matlab.unittest` and statement coverage; Image Processing
 Toolbox supplies `nitfread`, `nitfinfo`, and `isnitf` for NFX round trips. Tests
 require no local reference library, design documents, GDAL, or NITRO.
 
+See [reader interoperability and timing](interop/README.md) for an optional
+independent reference corpus and reproducible public API benchmarks.
+
 ## What the suite checks
 
 | Suite | Checks |
