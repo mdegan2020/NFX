@@ -11,9 +11,12 @@ function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels
         status.message = 'Invalid JPEG2000 backend, Threads, or MaxPixels.';
         return
     end
-    useMex = strcmp(backend, 'mex') || (strcmp(backend, 'auto') && ...
-        nfx.internal.hasOpenJPEGMex());
-    if useMex
+    backend = nfx.internal.waveletBackend(backend);
+    if strcmp(backend, 'native')
+        [pixels, ok, status] = nfx.internal.nativeRead('j2k', data, maxPixels, threads);
+        return
+    end
+    if strcmp(backend, 'mex')
         try
             nfx.internal.requireOpenJPEGMex();
             pixels = nfx.internal.openjpegMex('decode', data, maxPixels, threads);

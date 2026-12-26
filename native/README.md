@@ -2,8 +2,9 @@
 
 Add only `src` to the MATLAB path. MATLAB decoding is always available with
 `Backend="matlab"`. See [reader options](../READING.md#decoder-selection).
-The standalone C++17 library reads unsigned 8- and 16-bit NC blocks and
-predictive lossless JPEG (C5 and M5). It returns column-major image data. The gateway
+The standalone C++17 library reads unsigned 8- and 16-bit NC blocks,
+predictive lossless JPEG (C5 and M5) and lossless NPJE/EPJE (C8).
+It returns column-major image data. The gateway
 owns MATLAB arrays. Header and TRE interpretation, validation and creation
 of NFX objects stay in MATLAB.
 
@@ -13,6 +14,22 @@ The caller participates in the thread budget. The gateway starts no more
 workers than the block count, hardware concurrency or requested `Threads`.
 Workers use private codec state and make no MATLAB API calls. Failures
 discard the whole output and report the earliest failed block in file order.
+
+For C8, MATLAB validates the codestream profile, subheader and J2KLRA
+before invoking the gateway. The gateway preflights all SIZ markers and
+the aggregate sample count before allocating outputs. Independent OpenJPEG
+decoders use the tile-part index and decode one tile at a time, transposing
+directly into the final arrays. A batch shares one codec thread budget,
+bounded by reported hardware concurrency. For long runs of single-band
+tiles, each worker takes the next available tile and reuses its decoder
+within a segment. For short runs, large tile directories and multiband
+images, the library splits the thread budget among active segment decoders.
+For a multithreaded OpenJPEG pool, each segment has a coordinating thread
+in addition to its share of the workers. The Windows static builds disable
+the codec's initial `OPJ_NUM_THREADS` lookup. When using an external build,
+leave that variable unset to avoid creating an extra pool at startup.
+The gateway waits for all workers and discards every result on failure.
+No Parallel Computing Toolbox is required.
 
 ## Windows MEX
 
@@ -25,11 +42,15 @@ binary = buildNativeReader();
 results = runTests(NativeReader=true);
 ```
 
-The first build downloads [libjpeg-turbo 3.2.2](https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.2)
-and verifies the pinned SHA-256 digest. For an offline build, place the
-release asset at `artifacts/libjpeg-turbo/libjpeg-turbo-3.2.2.tar.gz`.
-Windows tar extracts it under `artifacts/libjpeg-turbo`. The static build
-needs no JPEG DLL or separate assembler. Include the
+The first build downloads two source archives and verifies their pinned
+SHA-256 digests. Offline builds use the same cache paths.
+
+- [libjpeg-turbo 3.2.2](https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.2)
+  goes in `artifacts/libjpeg-turbo/libjpeg-turbo-3.2.2.tar.gz`.
+- [OpenJPEG 2.5.4](https://codeload.github.com/uclouvain/openjpeg/zip/refs/tags/v2.5.4)
+  goes in `artifacts/openjpeg/openjpeg-2.5.4-source.zip`.
+
+The static build needs no codec DLL or separate assembler. Include the
 [third-party notices](../THIRD_PARTY_NOTICES.md) with any binary distribution.
 
 The build runs CTest before linking the MEX. It uses Visual Studio's
@@ -38,8 +59,10 @@ a specific executable. Build output stays under `artifacts/native` and
 the ignored binary is `src/+nfx/+internal/readerMex.mexw64`. Close any
 other MATLAB sessions using that binary before rebuilding. To return to
 source-only use, select `Backend="matlab"` or unload and remove the binary.
-The [OpenJPEG MEX](../prototypes/openjpeg/README.md#in-memory-mex-backend)
-has a separate build.
+The [original OpenJPEG MEX](../prototypes/openjpeg/README.md#in-memory-mex-backend)
+has a separate build and remains the in-memory encoder. Run
+`runTests(NativeReader=true, OpenJPEG=encoder)` with the OpenJPEG CLI
+executable to include mixed multi-segment JPEG2000 tests.
 
 ## Standalone tests
 
@@ -54,8 +77,10 @@ $vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
 ```
 
 Other C++17 toolchains can use CMake directly with libjpeg-turbo 3.2.2
-development files installed. To supply explicit paths, set
-`TURBOJPEG_INCLUDE_DIR` and `TURBOJPEG_LIBRARY` during configuration.
+and OpenJPEG 2.5.4 development files installed. To supply explicit paths,
+set `TURBOJPEG_INCLUDE_DIR`, `TURBOJPEG_LIBRARY`, `OPENJPEG_INCLUDE_DIR`
+and `OPENJPEG_LIBRARY` during configuration. Set `OPENJPEG_CONFIG_DIR`
+if the generated OpenJPEG header is in a different directory.
 
 ```sh
 cmake -S native -B artifacts/native/check -DNFX_SANITIZE=ON

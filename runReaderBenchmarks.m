@@ -2,7 +2,7 @@ function [report, measurements] = runReaderBenchmarks(options)
     %runReaderBenchmarks - Compare checked public NITF reads on one machine
     %   REPORT = runReaderBenchmarks() measures a 1024-square NC image.
     %   REPORT = runReaderBenchmarks(Profile="NPJE", Shape=[1536 4608], ...
-    %       Segments=5, Backends=["matlab" "mex"], Threads=[4 8])
+    %       Segments=5, Backends=["matlab" "mex" "native"], Threads=[4 8])
     %   generates one reproducible workload and compares warmed timings.
     %   Specify OpenJPEG=EXE for command-line fixture generation without MEX.
     %   Use Corpus=MANIFEST and FileIndex=N for independently prepared data.
@@ -119,10 +119,9 @@ function row = summarize(job, elapsed, first, cpu, peak, host)
             (job.backend == "auto" && nfx.internal.hasNativeReader())
         resolved(~wavelets) = "native";
     end
-    if job.backend == "native" || job.backend == "mex" || ...
-            (job.backend == "auto" && nfx.internal.hasOpenJPEGMex())
-        resolved(wavelets) = "mex";
-    else
+    wavelet = string(nfx.internal.waveletBackend(job.backend));
+    resolved(wavelets) = wavelet;
+    if wavelet == "matlab"
         staged = sum(job.bytes(selected & wavelets));
     end
     if any(selected)

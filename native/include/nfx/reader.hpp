@@ -11,6 +11,7 @@ enum class ErrorCode { invalid, malformed, unsupported, limit, codec };
 struct Error : std::runtime_error {
     ErrorCode code;
     std::size_t offset;
+    std::size_t job = 0; // One-based for a failed batch member, zero otherwise.
     Error(ErrorCode code, const char* message, std::size_t offset = 0);
 };
 
@@ -70,5 +71,17 @@ Shape plan_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
                 std::size_t max_samples);
 void decode_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
                  std::size_t max_samples, Output output, std::size_t threads = 1);
+
+// Zero-origin, unsigned full-resolution JPEG 2000. Profile and TRE
+// constraints are enforced by the NITF layer. The decoder checks SIZ,
+// component geometry, output bounds and the aggregate allocation limit.
+struct WaveletJob {
+    Bytes input;
+    Shape shape;
+    Output output;
+};
+Shape plan_wavelet(Bytes input, std::size_t max_samples);
+void decode_wavelets(const WaveletJob* jobs, std::size_t count,
+                     std::size_t max_samples, std::size_t threads);
 
 } // namespace nfx

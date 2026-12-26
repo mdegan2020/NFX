@@ -85,6 +85,12 @@ void handlers(opj_codec_t* codec, Messages& messages) {
     opj_set_info_handler(codec, nullptr, nullptr);
 }
 
+void setThreads(opj_codec_t* codec, int requested) {
+    const auto workers = std::min(requested, opj_get_num_cpus());
+    if (opj_has_thread_support() && !opj_codec_set_threads(codec, workers > 1 ? workers : 0))
+        throw Failure("nfx:OpenJPEGResourceLimit", "Could not allocate OpenJPEG workers.");
+}
+
 struct Buffer {
     const uint8_t* input = nullptr;
     size_t length = 0;
@@ -238,7 +244,7 @@ mxArray* encode(const mxArray* data, const std::string& profile, int threads,
     check(opj_setup_encoder(codec.get(), &p, image.get()), messages);
     const char* options[] = {"PLT=YES", "TLM=YES", "GUARD_BITS=2", nullptr};
     check(opj_encoder_set_extra_options(codec.get(), options), messages);
-    check(opj_codec_set_threads(codec.get(), threads), messages);
+    setThreads(codec.get(), threads);
     Buffer buffer; buffer.writing = true;
     auto stream = streamFor(buffer);
     check(opj_start_compress(codec.get(), image.get(), stream.get()), messages);
@@ -263,7 +269,7 @@ mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& all
     opj_dparameters_t p; opj_set_default_decoder_parameters(&p);
     check(opj_setup_decoder(codec.get(), &p), messages);
     check(opj_decoder_set_strict_mode(codec.get(), OPJ_TRUE), messages);
-    check(opj_codec_set_threads(codec.get(), threads), messages);
+    setThreads(codec.get(), threads);
     auto stream = streamFor(buffer);
     opj_image_t* raw = nullptr;
     const bool headerRead = opj_read_header(stream.get(), codec.get(), &raw);

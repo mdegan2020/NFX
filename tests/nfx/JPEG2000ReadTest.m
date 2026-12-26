@@ -21,6 +21,31 @@ classdef (TestTags = {'OpenJPEG'}) JPEG2000ReadTest < NfxTest
         end
     end
     methods (Test)
+        function availableDecoderMatchesRequest(t)
+            expected = 'matlab';
+            if nfx.internal.hasNativeReader()
+                expected = 'native';
+            elseif nfx.internal.hasOpenJPEGMex()
+                expected = 'mex';
+            end
+            t.verifyEqual(nfx.internal.waveletBackend('auto'), expected);
+            path = fullfile(t.folder, 'select.ntf');
+            t.sampleFile.write(path);
+            [file, ok, s] = nfx.File.read(path, Backend="native", readAll=true);
+            if strcmp(expected, 'matlab')
+                t.verifyFalse(ok);
+                t.verifyEqual(s.code, 'MissingDependency');
+                t.verifyEmpty(file.images);
+            else
+                t.assertTrue(ok, s.message);
+                t.verifyEqual(file.images.data, t.sampleFile.images.data);
+            end
+            [file, ok, s] = nfx.File.read(path, Backend="native", ...
+                JPEG2000Backend='matlab', readAll=true);
+            t.assertTrue(ok, s.message);
+            t.verifyEqual(file.images.data, t.sampleFile.images.data);
+        end
+
         function matlabReaderNeedsNoNativeBackendOrEncoder(t, profile)
             pixels = reshape(uint16(mod(0:32 * 35 * 5 - 1, 4096)), 32, 35, 5);
             source = compressedFile(pixels, t.encoder, profile);

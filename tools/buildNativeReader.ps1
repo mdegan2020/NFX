@@ -49,8 +49,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot configure libjpeg-turbo.' }
 & $CMake --build $turbo --config Release --target turbojpeg-static --parallel 2
 if ($LASTEXITCODE -ne 0) { throw 'Cannot build libjpeg-turbo.' }
 $turboLib = Join-Path $turbo 'Release\turbojpeg-static.lib'
+& (Join-Path $PSScriptRoot 'buildOpenJPEG.ps1') -CompilerRoot $CompilerRoot -CMake $CMake
+if ($LASTEXITCODE -ne 0) { throw 'Cannot build OpenJPEG.' }
+$openjpeg = Join-Path $root 'artifacts\openjpeg'
+$static = Join-Path $openjpeg 'static-msvc2022'
 & $CMake -S (Join-Path $root 'native') -B $build -G 'Visual Studio 17 2022' -A x64 `
     "-DCMAKE_GENERATOR_INSTANCE=$CompilerRoot" -DBUILD_TESTING=ON "-DNFX_SANITIZE=$($Sanitize.IsPresent)" `
+    "-DOPENJPEG_INCLUDE_DIR:PATH=$openjpeg\openjpeg-2.5.4\src\lib\openjp2" `
+    "-DOPENJPEG_CONFIG_DIR:PATH=$static\src\lib\openjp2" `
+    "-DOPENJPEG_LIBRARY:FILEPATH=$static\bin\Release\openjp2.lib" `
     "-DTURBOJPEG_INCLUDE_DIR:PATH=$src\src" "-DTURBOJPEG_LIBRARY:FILEPATH=$turboLib"
 if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
 & $CMake --build $build --config Release --parallel 2

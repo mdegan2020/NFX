@@ -9,9 +9,6 @@ function [value, ok] = readerOptions(options, inherited)
     if isfield(options, 'Backend')
         value.backend = options.Backend;
         value.jpeg2000Backend = options.Backend;
-        if isText(value.backend) && strcmp(value.backend, 'native')
-            value.jpeg2000Backend = 'mex';
-        end
     end
     if isfield(options, 'Threads')
         value.threads = options.Threads;

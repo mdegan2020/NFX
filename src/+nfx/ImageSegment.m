@@ -1811,34 +1811,10 @@ classdef ImageSegment
                 status.offset = status.offset + source.entry.location.dataOffset;
             end
             if ~ok, return; end
-            decodedStats = pixelStatistics(decodedPixels);
-            originalHeader = derive(source.entry.header, decodedPixels, decodedStats, jpeg);
-            if ~isempty(snapshot)
-                originalHeader = withJPEG2000(originalHeader, snapshot.comrat);
+            [obj, ok, status] = obj.retainPixels(decodedPixels, snapshot, jpeg, status);
+            if ~ok && isnan(status.offset)
+                status.offset = source.entry.location.dataOffset;
             end
-            originalReport = originalHeader.validate();
-            if ~originalReport.valid
-                ok = false; status.code = 'MalformedFile';
-                status.message = originalReport.issues(1).message; return
-            end
-            candidate = obj;
-            candidate.pixels = decodedPixels; candidate.stats = decodedStats;
-            candidate.compressed = snapshot;
-            candidate.lossless = jpeg;
-            candidate.source = nfx.internal.emptyImageSource();
-            candidate.store = candidate.store.withoutJPEG2000();
-            report = candidate.validateStructure();
-            report = mergeReport(report, ...
-                cloudPixelReport(candidate.store.records, candidate), '');
-            report = mergeReport(report, ...
-                securityDocumentReport(candidate.store.records, ''), '');
-            status.metadata_complete = nfx.internal.metadataComplete(report);
-            ok = report.valid;
-            if ~ok
-                status.code = 'MalformedFile';
-                status.message = report.issues(1).message; return
-            end
-            obj = candidate; status.pixels_complete = true;
         end
         function disp(obj)
             %DISP - Display image summaries without triggering pixel reads
@@ -2008,6 +1984,72 @@ classdef ImageSegment
     end
 
     methods (Access = ?nfx.File)
+        function [images, ok, status] = readWavelets(images, options, threads)
+            %readWavelets - Inspect each deferred member before one native call
+            % The caller commits these values only if the entire read succeeds.
+            count = numel(images);
+            streams = cell(1, count); snapshots = cell(1, count);
+            pending = nfx.internal.readStatus();
+            for k = 1:count
+                descriptor = images(k).source;
+                [bytes, ok, status] = nfx.internal.loadImageSource(descriptor, options.MaxBytes);
+                if ok
+                    [snapshots{k}, ok, status] = nfx.JPEG2000.inspectRead( ...
+                        bytes, descriptor.entry, images(k).tre_records, options.MaxPixels);
+                end
+                if ~ok
+                    status.index = k; status.path = descriptor.path;
+                    status.pixels_complete = false;
+                    if k == 1, return; end
+                    pending = status;
+                    count = k - 1;
+                    break
+                end
+                streams{k} = bytes;
+            end
+            [decoded, batchOK, status] = nfx.internal.nativeRead( ...
+                'j2k', streams(1:count), options.MaxPixels, threads);
+            if ~batchOK
+                k = max(1, status.index);
+                status.index = k;
+                status.path = images(k).source.path;
+                status.offset = images(k).source.entry.location.dataOffset;
+                status.pixels_complete = false;
+                pending = status;
+                count = k - 1;
+            end
+            % Return the first error in selection order across inspection,
+            % decoding and pixel validation. A failed gateway discards every
+            % output. Only in that case decode the preceding members singly,
+            % using the same verified buffers, to check for earlier errors.
+            for k = 1:count
+                status = nfx.internal.readStatus();
+                status.index = k; status.scope = 'image';
+                status.path = images(k).source.path;
+                status.offset = images(k).source.entry.location.dataOffset;
+                status.pixels_complete = false;
+                if batchOK
+                    memberPixels = decoded{k};
+                else
+                    [memberPixels, ok, child] = nfx.internal.nativeRead( ...
+                        'j2k', streams{k}, options.MaxPixels, threads);
+                    if ~ok
+                        status.code = child.code; status.message = child.message; return
+                    end
+                end
+                if ~nfx.JPEG2000.matches(snapshots{k}.info, memberPixels)
+                    ok = false; status.code = 'MalformedFile';
+                    status.message = 'JPEG2000 decoded samples disagree with the codestream.';
+                    return
+                end
+                [images(k), ok, status] = images(k).retainPixels( ...
+                    memberPixels, snapshots{k}, nfx.LosslessJPEG.empty(1, 0), status);
+                if ~ok, return; end
+            end
+            ok = strcmp(pending.code, 'OK');
+            if ~ok, status = pending; end
+        end
+
         function value = readDecoder(obj, options)
             %readDecoder - Resolve per-image preferences before memory planning
             value = nfx.internal.readerOptions(options, nfx.internal.sourceDecoder(obj.source));
@@ -2105,6 +2147,39 @@ classdef ImageSegment
         end
     end
     methods (Access = private)
+        function [obj, ok, status] = retainPixels(obj, decodedPixels, snapshot, jpeg, status)
+            %retainPixels - Recheck original and edited headers before committing
+            source = obj.source;
+            decodedStats = pixelStatistics(decodedPixels);
+            originalHeader = derive(source.entry.header, decodedPixels, decodedStats, jpeg);
+            if ~isempty(snapshot)
+                originalHeader = withJPEG2000(originalHeader, snapshot.comrat);
+            end
+            originalReport = originalHeader.validate();
+            if ~originalReport.valid
+                ok = false; status.code = 'MalformedFile';
+                status.message = originalReport.issues(1).message; return
+            end
+            candidate = obj;
+            candidate.pixels = decodedPixels; candidate.stats = decodedStats;
+            candidate.compressed = snapshot;
+            candidate.lossless = jpeg;
+            candidate.source = nfx.internal.emptyImageSource();
+            candidate.store = candidate.store.withoutJPEG2000();
+            report = candidate.validateStructure();
+            report = mergeReport(report, ...
+                cloudPixelReport(candidate.store.records, candidate), '');
+            report = mergeReport(report, ...
+                securityDocumentReport(candidate.store.records, ''), '');
+            status.metadata_complete = nfx.internal.metadataComplete(report);
+            ok = report.valid;
+            if ~ok
+                status.code = 'MalformedFile';
+                status.message = report.issues(1).message; return
+            end
+            obj = candidate; status.pixels_complete = true;
+        end
+
         function obj = restoreNCLayout(obj) %#codegen
             % Preserve numeric values when moving to wider NC containers.
             h = obj.header;

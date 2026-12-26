@@ -83,7 +83,7 @@ shows the fields. Replace each digest with 64 lowercase hexadecimal digits.
 ```matlab
 report = runReaderBenchmarks();
 [report, measurements] = runReaderBenchmarks(Profile="NPJE", ...
-    Shape=[1536 4608], Segments=5, Backends=["matlab" "mex"], ...
+    Shape=[1536 4608], Segments=5, Backends=["matlab" "mex" "native"], ...
     Threads=[4 8], Samples=5);
 report = runReaderBenchmarks(Corpus=manifest, FileIndex=2, Samples=10);
 ```
@@ -108,7 +108,14 @@ form uses the supplied file directly and ignores the generation options.
 - Throughputs use decimal megasamples and MB for selected image data only.
   `Backend` records the request. `EffectiveBackend` identifies the resolved
   decoder. Use `"native"` for all native codecs, or `"mex"` to request
-  only the OpenJPEG MEX and use MATLAB for other formats.
+  only the original OpenJPEG MEX and use MATLAB for other formats.
+  With both binaries installed, the `"native"` jobs use the C++ reader
+  and its shared codec thread budget. With only the original MEX, C8 jobs
+  resolve to `"mex"`. Check `EffectiveBackend` before comparing results.
+  For JPEG2000, rebuild both binaries with the same optimized OpenJPEG
+  library first. Compare one segment and the full selection at several
+  thread counts. Short jobs can favor the original MEX, while concurrent
+  tile reads can save more time on larger single-band collections.
   `Profile` describes the selected images or the file for metadata-only
   reads. `Rows` and `Columns` describe the first image. `Threads` is a request.
   MATLAB jobs run once per selection with no native thread setting applied.

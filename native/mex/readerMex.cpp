@@ -76,6 +76,42 @@ nfx::Output output(mxArray* value) {
     return {mxGetData(value), nfx::product(mxGetNumberOfElements(value), mxGetElementSize(value))};
 }
 
+void wavelet(const mxArray* input, std::size_t limit, std::size_t threads, mxArray*& result) {
+    const bool batch = mxIsCell(input);
+    const std::size_t count = batch ? mxGetNumberOfElements(input) : 1;
+    require(!batch || (mxGetNumberOfDimensions(input) == 2 && mxGetM(input) == 1 &&
+            count && count <= 999), "Expected a row of 1 to 999 JPEG2000 codestreams.");
+    const auto source = [&](std::size_t k) {
+        const auto* item = batch ? mxGetCell(input, k) : input;
+        require(item != nullptr, "Empty JPEG2000 batch member.");
+        return bytes(item);
+    };
+    auto remaining = limit;
+    for (std::size_t k = 0; k < count; ++k) {
+        try {
+            if (!remaining)
+                throw Error(ErrorCode::limit, "JPEG2000 batch exceeds MaxPixels.");
+            remaining -= nfx::plan_wavelet(source(k), remaining).samples();
+        } catch (Error& error) {
+            error.job = k + 1;
+            throw;
+        }
+    }
+    // MATLAB owns every output before any codec or worker is created.
+    if (batch) result = mxCreateCellMatrix(1, count);
+    for (std::size_t k = 0; k < count; ++k) {
+        auto* item = allocate(nfx::plan_wavelet(source(k), limit));
+        if (batch) mxSetCell(result, k, item);
+        else result = item;
+    }
+    std::vector<nfx::WaveletJob> jobs(count);
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto src = source(k);
+        jobs[k] = {src, nfx::plan_wavelet(src, limit), output(batch ? mxGetCell(result, k) : result)};
+    }
+    nfx::decode_wavelets(jobs.data(), count, limit, threads);
+}
+
 void dispatch(int count, const mxArray* args[], mxArray*& result) {
     require(count > 0 && mxIsChar(args[0]) && mxGetNumberOfDimensions(args[0]) == 2 &&
             mxGetM(args[0]) == 1 && mxGetN(args[0]) < 32, "Expected an operation name.");
@@ -87,7 +123,13 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
     }
     if (std::strcmp(op, "info") == 0) {
         require(count == 1, "info takes no arguments.");
-        result = mxCreateString("nfx-reader/3");
+        result = mxCreateString("nfx-reader/4");
+        return;
+    }
+    if (std::strcmp(op, "j2k") == 0) {
+        require(count == 4, "j2k requires bytes or a cell row of streams, MaxPixels and Threads.");
+        wavelet(args[1], integer(numbers(args[2], 1)[0]),
+                integer(numbers(args[3], 1)[0], 2147483647), result);
         return;
     }
     if (std::strcmp(op, "nc") == 0) {
@@ -134,17 +176,19 @@ const char* status_name(ErrorCode code) {
 } // namespace
 
 void mexFunction(int nlhs, mxArray* lhs[], int nrhs, const mxArray* rhs[]) {
-    if (nlhs != 1 && nlhs != 4)
-        mexErrMsgIdAndTxt("nfx:NativeOutputs", "Request pixels or pixels, code, message, offset.");
+    if (nlhs != 1 && nlhs != 4 && nlhs != 5)
+        mexErrMsgIdAndTxt("nfx:NativeOutputs", "Request pixels or pixels, code, message, offset[, member].");
     mxArray* result = nullptr;
     const char* code = "OK";
     char message[1024] = {};
     double offset = std::numeric_limits<double>::quiet_NaN();
+    double member = 0;
     try {
         dispatch(nrhs, rhs, result);
     } catch (const Error& error) {
         code = status_name(error.code);
         offset = static_cast<double>(error.offset);
+        member = static_cast<double>(error.job);
         std::snprintf(message, sizeof(message), "%s", error.what());
     } catch (const std::bad_alloc&) {
         code = "ResourceLimit";
@@ -162,9 +206,10 @@ void mexFunction(int nlhs, mxArray* lhs[], int nrhs, const mxArray* rhs[]) {
         result = mxCreateNumericMatrix(0, 0, mxUINT8_CLASS, mxREAL);
     }
     lhs[0] = result;
-    if (nlhs == 4) {
+    if (nlhs >= 4) {
         lhs[1] = mxCreateString(code);
         lhs[2] = mxCreateString(message);
         lhs[3] = mxCreateDoubleScalar(offset);
+        if (nlhs == 5) lhs[4] = mxCreateDoubleScalar(member);
     }
 }

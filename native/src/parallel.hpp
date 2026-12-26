@@ -20,10 +20,10 @@ inline std::size_t thread_budget(std::size_t requested) {
 // All threads join, including on a failure to start another worker. Report
 // the earliest failed job in input order, regardless of completion order.
 template <class Job>
-void parallel_for(std::size_t jobs, std::size_t requested, Job job) {
+void parallel_for_indexed(std::size_t jobs, std::size_t requested, Job job) {
     const auto count = std::min(jobs, thread_budget(requested));
     if (count <= 1) {
-        for (std::size_t i = 0; i < jobs; ++i) job(i);
+        for (std::size_t i = 0; i < jobs; ++i) job(i, 0);
         return;
     }
     std::atomic<std::size_t> next{0};
@@ -38,7 +38,7 @@ void parallel_for(std::size_t jobs, std::size_t requested, Job job) {
             const auto i = next.fetch_add(1, std::memory_order_relaxed);
             if (i >= jobs) return;
             try {
-                job(i);
+                job(i, worker);
             } catch (...) {
                 failures[worker] = {i, std::current_exception()};
                 failed.store(true, std::memory_order_relaxed);
@@ -60,6 +60,11 @@ void parallel_for(std::size_t jobs, std::size_t requested, Job job) {
     const auto first = std::min_element(failures.begin(), failures.end(),
         [](const auto& a, const auto& b) { return a.index < b.index; });
     if (first->error) std::rethrow_exception(first->error);
+}
+
+template <class Job>
+void parallel_for(std::size_t jobs, std::size_t requested, Job job) {
+    parallel_for_indexed(jobs, requested, [&](std::size_t i, std::size_t) { job(i); });
 }
 
 } // namespace nfx::detail

@@ -176,9 +176,10 @@ path; without a path it selects MEX. Thus `image.compress(encoder)` retains
 its original meaning, while `image.compress()` uses the optional MEX.
 Explicit `Backend='mex'` requires omitting the executable path.
 
-For decoding, `Backend='auto'` (or `JPEG2000Backend` on readers) selects MEX
-when installed and MATLAB otherwise. Force `'matlab'` to use the original
-decoder. MEX decoding defaults to four threads; encoding defaults to one.
+For decoding, `Backend='auto'` (or `JPEG2000Backend` on readers) prefers
+the [native reader](../../native/README.md), then this MEX, then MATLAB.
+Force `'matlab'` for MATLAB or `'mex'` for this adapter. MEX decoding
+defaults to four threads and encoding defaults to one.
 Explicit `'mex'` reports a missing dependency when the binary is
 absent. A broken binary or failed MEX decode is reported without silently
 retrying another backend. Standalone `decode` validates the supported NPJE

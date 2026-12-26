@@ -11,7 +11,7 @@ function [pixels, ok, status] = nativeRead(operation, varargin)
         return
     end
     try
-        [pixels, status.code, status.message, status.offset] = ...
+        [pixels, status.code, status.message, status.offset, status.index] = ...
             nfx.internal.readerMex(operation, varargin{:});
         ok = strcmp(status.code, 'OK');
     catch exception

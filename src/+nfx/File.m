@@ -730,7 +730,7 @@ classdef File
             for k = indices
                 decoders(k) = obj.imageValues(k).readDecoder(options);
             end
-            [retained, workspace, samples, encoded] = ...
+            [retained, workspace, samples, encoded, groups] = ...
                 nfx.internal.imageReadMemory(obj.imageValues, indices, decoders);
             if samples > options.MaxPixels || encoded > options.MaxBytes
                 status.code = 'ResourceLimit';
@@ -748,10 +748,18 @@ classdef File
             % when assembled from a different file. Forward explicit choices.
             options.MemoryWarningBytes = Inf;
             args = namedargs2cell(options);
-            for k = indices
-                [image, ok, status] = candidate.imageValues(k).read(args{:});
-                if ~ok, status.index = k; return; end
-                candidate.imageValues(k) = image;
+            for g = 1:numel(groups)
+                selected = groups{g};
+                k = selected(1);
+                if isscalar(selected)
+                    [loaded, ok, status] = candidate.imageValues(k).read(args{:});
+                    if ~ok, status.index = k; return; end
+                else
+                    [loaded, ok, status] = candidate.imageValues(selected).readWavelets( ...
+                        options, decoders(k).jpeg2000Threads);
+                    if ~ok, status.index = selected(status.index); return; end
+                end
+                candidate.imageValues(selected) = loaded;
             end
             if candidate.contextPending, report = candidate.validateReadStructure();
             else, report = candidate.validate();

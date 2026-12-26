@@ -41,8 +41,10 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ## OpenJPEG 2.5.4
 
-The optional NFX MEX backend statically links OpenJPEG 2.5.4.
-Include this notice when distributing that binary.
+Both optional NFX MEX binaries statically link OpenJPEG 2.5.4.
+The build disables the initial OPJ_NUM_THREADS lookup in j2k.c so NFX
+can set a per-codec worker count before a thread pool is created.
+Include this notice when distributing either binary.
 
 Source: https://github.com/uclouvain/openjpeg/tree/v2.5.4
 

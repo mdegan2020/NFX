@@ -74,8 +74,10 @@ text, TREs, wrappers, overflow, generic and typed sensor DESs, lossless
 NPJE/EPJE, and [C5 and M5 predictive JPEG](READING.md#predictive-lossless-jpeg)
 segments. Use `image.padMask()` to identify missing or padded M5 pixels.
 Use `Backend="matlab"` to select MATLAB explicitly. The default
-prefers an installed MEX and otherwise uses MATLAB. Reading and rewriting
-unchanged compressed samples require no encoder.
+prefers an installed MEX and otherwise uses MATLAB. The optional native
+reader can decode several [JPEG2000](READING.md#jpeg2000) segments at once
+within one thread budget. Reading and rewriting unchanged compressed
+samples require no encoder.
 
 `File.read` loads headers, TREs, text and DESs by default, skipping image
 payloads. Use `readAll=true` or `readSegment=[1 2]` to retain selected pixels.

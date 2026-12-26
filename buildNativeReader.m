@@ -4,8 +4,8 @@ function binary = buildNativeReader(options)
     %   and CMake, runs native tests, then builds the optional 64-bit MEX.
     %   Use CMake=PATH to specify a different cmake.exe. Generated files stay
     %   under artifacts and the binary goes into src/+nfx/+internal.
-    %   The first build fetches a pinned libjpeg-turbo source archive.
-    %   See native/README.md for the offline cache location.
+    %   The first build fetches pinned libjpeg-turbo and OpenJPEG sources.
+    %   See native/README.md for the offline cache locations.
     %
     %   See also buildOpenJPEGMex, nfx.File.read, runTests
     arguments
@@ -37,6 +37,8 @@ function binary = buildNativeReader(options)
         fullfile(library, 'nfx_reader.lib'), ...
         fullfile(root, 'artifacts', 'libjpeg-turbo', 'turbo', ...
             'Release', 'turbojpeg-static.lib'), ...
+        fullfile(root, 'artifacts', 'openjpeg', 'static-msvc2022', ...
+            'bin', 'Release', 'openjp2.lib'), ...
         '-outdir', destination, '-output', 'readerMex');
     binary = fullfile(destination, ['readerMex.' mexext]);
     rehash;

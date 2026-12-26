@@ -221,8 +221,8 @@ Use the same API with or without optional binaries.
 | `"native"` | Require the applicable MEX. Missing support returns `MissingDependency`. |
 
 The [native reader](native/README.md) handles uncompressed B, F and T
-layouts and predictive JPEG. For C8, the optional OpenJPEG MEX supplies
-the native decoder.
+layouts, predictive JPEG and lossless NPJE/EPJE. The separate OpenJPEG MEX
+can also supply a C8 decoder.
 Metadata-only reads require neither binary. A selected decoder failure
 ends the read. No other decoder is tried after a failure.
 
@@ -230,8 +230,8 @@ ends the read. No other decoder is tried after a failure.
 on the single-threaded NC path. File, segment and collection reads accept
 both options. A later explicit setting replaces the corresponding stored
 choice for that call. Each deferred image keeps its choices when inserted
-into another file. On the same call, `JPEG2000Backend` (`auto`, `mex`,
-`matlab`) and `JPEG2000Threads` take precedence for C8 images.
+into another file. On the same call, `JPEG2000Backend` (`auto`, `native`,
+`mex`, `matlab`) and `JPEG2000Threads` take precedence for C8 images.
 
 ## Predictive lossless JPEG
 
@@ -319,14 +319,25 @@ pixels, as both operations discard the encoding snapshot and mask.
 
 ## JPEG2000
 
-When pixels are requested, `JPEG2000Backend='auto'` uses the optional OpenJPEG
-MEX if installed, otherwise MATLAB's `imread` through a temporary raw
-codestream file. The MEX decodes entirely in memory. See the
-[build instructions](prototypes/openjpeg/README.md#in-memory-mex-backend).
+When pixels are requested, `JPEG2000Backend='auto'` tries these options
+in order of availability. The same choices apply to
+`nfx.JPEG2000.decode(data, Backend=...)`.
+
+1. The [native reader](native/README.md) uses OpenJPEG to decode one
+   1024-square tile at a time per active decoder. It copies samples directly
+   into MATLAB arrays and releases the tile's 32-bit component buffers.
+2. The [original OpenJPEG MEX](prototypes/openjpeg/README.md#in-memory-mex-backend)
+   decodes a full segment in memory. Choose `'mex'` to require this adapter.
+3. MATLAB's `imread` decodes a temporary raw codestream file.
+   Choose `'matlab'` to use this path regardless of installed binaries.
+
+Choose `'native'` to require a compiled decoder. With both binaries
+installed, this selects the native reader. With only the original MEX
+installed, it preserves the earlier C8 behavior.
 
 ```matlab
 [file, ok, status] = nfx.File.read('capture.ntf', ...
-    JPEG2000Backend='mex', JPEG2000Threads=4);
+    JPEG2000Backend='native', JPEG2000Threads=8);
 pixels = file.images(1).data;
 [file, ok, status] = file.readAll();
 ```
@@ -334,13 +345,23 @@ pixels = file.images(1).data;
 The backend and thread count are retained for deferred reads, including
 temporary `.data` reads. `readAll`, `readSegment`, and segment `read` accept
 overrides for that operation. `MIECollection.read` forwards both options to
-its files. The default reader thread count is 4; it controls only MEX
-decoding. Force `JPEG2000Backend='matlab'` to retain the original reader path.
-Metadata-only reads do not require either decoder.
+its files. The default reader thread count is 4. It controls only MEX
+decoding. Metadata-only reads require no decoder.
+
+For multi-image reads, the native reader groups consecutive entries in
+the requested order that have the same C8 thread setting and need pixels.
+Each group shares a single decode worker budget. In the multithreaded
+codec path each active segment also needs a coordinating thread, including
+the caller. The Windows builds ignore `OPJ_NUM_THREADS` to avoid creating
+an extra pool at startup. The total process thread count also includes
+MATLAB's own threads.
+Already loaded images, other codecs and differing settings split groups.
+If any member fails, the entire read is discarded. The diagnostic identifies
+the first failed image in selection order by its file index.
 
 Missing codec support and detected corruption return a diagnostic. A selected
 MEX backend failure does not retry with MATLAB. Decoder corruption warnings
-count as failure; MATLAB caller warning settings are restored. Loading a
+count as failure. MATLAB caller warning settings are restored. Loading a
 selected image decodes its complete pixel array and needs memory for those
 samples, compressed bytes, and codec workspace. Memory warnings include an
 estimate for OpenJPEG's int32 component buffers but do not predict peak usage.
@@ -428,8 +449,10 @@ processing **continues**. Use `Inf` to disable the warning, or a nonnegative
 double threshold to choose another value. File reads retain the threshold
 for later file/segment reads, including temporary `.data` access.
 
-Estimates include retained native arrays, retained compressed streams, known
-metadata buffers and space for one segment's payload and native-size copy.
+Estimates include retained native arrays, retained compressed streams,
+known metadata buffers and staging space. The native C8 reader budgets
+component buffers for tiles across a batch. The original MEX and MATLAB
+paths budget full-image components for one segment.
 Predictive JPEG also budgets the retained directory, M5 mask tables,
 temporary plans and space for a fully padded block per requested worker,
 up to the block count. Hardware concurrency can lower actual usage.

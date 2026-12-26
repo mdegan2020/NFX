@@ -103,12 +103,10 @@ classdef JPEG2000
         end
     end
     methods (Static, Access = {?nfx.internal.FileReader, ?nfx.ImageSegment})
-        function [obj, pixels, ok, status] = restoreRead(data, entry, records, maxPixels, backend, threads)
-            %restoreRead - Validate and decode an existing compression snapshot
-            if nargin < 5, backend = 'auto'; end
-            if nargin < 6, threads = 4; end
+        function [obj, ok, status] = inspectRead(data, entry, records, maxPixels)
+            %inspectRead - Check the original codestream, geometry and layer TRE
             obj = nfx.JPEG2000.empty(1, 0);
-            pixels = zeros(0, 0, 'uint8'); ok = false;
+            ok = false;
             status = nfx.internal.readStatus(); status.scope = 'image';
             status.offset = entry.location.dataOffset;
             layout = entry.layout;
@@ -154,23 +152,37 @@ classdef JPEG2000
                 status.message = 'Stored J2KLRA or COMRAT disagrees with the codestream.';
                 return
             end
+            obj = nfx.JPEG2000(); obj.codestream = data;
+            obj.profile = profile; obj.info = info;
+            obj.j2klra = payload; obj.comrat = comrat;
+            ok = true;
+        end
+
+        function [obj, pixels, ok, status] = restoreRead(data, entry, records, maxPixels, backend, threads)
+            %restoreRead - Validate and decode an existing compression snapshot
+            if nargin < 5, backend = 'auto'; end
+            if nargin < 6, threads = 4; end
+            pixels = zeros(0, 0, 'uint8');
+            [obj, ok, status] = nfx.JPEG2000.inspectRead(data, entry, records, maxPixels);
+            if ~ok, return; end
             [pixels, ok, child] = nfx.internal.decodeJPEG2000(data, backend, threads, maxPixels);
             if ~ok
                 status.code = child.code; status.message = child.message; return
             end
-            if ~(isa(pixels, 'uint8') || isa(pixels, 'uint16')) || ...
-                    8 + 8 * isa(pixels, 'uint16') ~= info.precision || ...
-                    ~isequal([size(pixels, 1) size(pixels, 2) size(pixels, 3)], info.dimensions) || ...
-                    ndims(pixels) > 3
+            if ~nfx.JPEG2000.matches(obj.info, pixels)
                 pixels = zeros(0, 0, 'uint8'); ok = false;
                 status.code = 'MalformedFile';
                 status.message = 'JPEG2000 decoded samples disagree with the codestream.';
                 return
             end
-            obj = nfx.JPEG2000(); obj.codestream = data;
-            obj.profile = profile; obj.info = info;
-            obj.j2klra = payload; obj.comrat = comrat;
             status = nfx.internal.readStatus();
+        end
+
+        function ok = matches(info, pixels)
+            %matches - Require the inspected dimensions and sample class
+            ok = (isa(pixels, 'uint8') || isa(pixels, 'uint16')) && ...
+                8 + 8 * isa(pixels, 'uint16') == info.precision && ...
+                isequal(size(pixels, 1:3), info.dimensions) && ndims(pixels) <= 3;
         end
     end
     methods (Static)
@@ -178,8 +190,9 @@ classdef JPEG2000
             %DECODE - Decode a supported raw NPJE or EPJE codestream
             %   PIXELS = nfx.JPEG2000.decode(DATA) validates uint8 row DATA
             %   and returns its native uint8/uint16 rows-by-columns-by-bands
-            %   pixels. Backend="auto" uses the MEX when installed, otherwise
-            %   MATLAB imread. Backend="mex" or "matlab" forces that backend.
+            %   pixels. Backend="auto" prefers the native reader, then the
+            %   OpenJPEG MEX, then MATLAB imread. Use "native" for a compiled
+            %   reader, "mex" for the original adapter, or "matlab" for imread.
             %   Threads defaults to 4 and controls only the MEX decoder.
             %   MaxPixels bounds decoded samples; its default is FLINTMAX.
             %   MemoryWarningBytes defaults to 4 GiB; Inf disables warnings.
@@ -202,14 +215,14 @@ classdef JPEG2000
             if count > options.MaxPixels
                 error('nfx:OpenJPEGResourceLimit', 'Decoded samples exceed MaxPixels.');
             end
-            nfx.internal.warnMemory(numel(data) + count * (4 + info.precision / 8), ...
-                options.MemoryWarningBytes);
+            native = strcmp(nfx.internal.waveletBackend(options.Backend), 'native');
+            workspace = nfx.internal.waveletMemory(info.dimensions, native, options.Threads);
+            nfx.internal.warnMemory(numel(data) + count * info.precision / 8 + ...
+                workspace, options.MemoryWarningBytes);
             [pixels, ok, status] = nfx.internal.decodeJPEG2000( ...
                 data, options.Backend, options.Threads, options.MaxPixels);
             if ~ok, error('nfx:JPEG2000Decode', '%s: %s', status.code, status.message); end
-            if ~isequal([size(pixels, 1), size(pixels, 2), size(pixels, 3)], info.dimensions) || ...
-                    ~(isa(pixels, 'uint8') || isa(pixels, 'uint16')) || ...
-                    8 + 8 * isa(pixels, 'uint16') ~= info.precision || ndims(pixels) > 3
+            if ~nfx.JPEG2000.matches(info, pixels)
                 error('nfx:JPEG2000Geometry', 'Decoded samples disagree with the codestream.');
             end
         end

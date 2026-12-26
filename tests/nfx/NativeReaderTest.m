@@ -38,7 +38,7 @@ classdef NativeReaderTest < NfxTest
             t.verifyEqual(opts.jpeg2000Backend, 'matlab');
             t.verifyEqual(opts.jpeg2000Threads, 2);
             next = nfx.internal.readerOptions(struct('Backend', 'native'), opts);
-            t.verifyEqual(next.jpeg2000Backend, 'mex');
+            t.verifyEqual(next.jpeg2000Backend, 'native');
             t.verifyEqual(next.jpeg2000Threads, 2);
             next = nfx.internal.readerOptions(struct('Threads', 7), next);
             t.verifyEqual(next.jpeg2000Threads, 7);
@@ -134,7 +134,7 @@ classdef NativeReaderTest < NfxTest
 
         function strictGateway(t)
             t.assertTrue(nfx.internal.hasNativeReader(), 'Run buildNativeReader.');
-            t.verifyEqual(nfx.internal.readerMex('info'), 'nfx-reader/3');
+            t.verifyEqual(nfx.internal.readerMex('info'), 'nfx-reader/4');
             args = [1 1 1 1 1 1 8 double('B')];
             for bad = {1, [args 1], uint32(args), sparse(args), args.', ...
                     [NaN args(2:end)], [1i args(2:end)], [Inf args(2:end)]}
