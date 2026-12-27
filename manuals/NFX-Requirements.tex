@@ -1,0 +1,550 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\begin{document}
+\manual{01}{Software requirements}{Software\\requirements}
+  {Define the supported NITF 2.1 product, the MATLAB value API and the
+   standalone C++ image reader. Connect acceptance criteria to executable
+   checks and identify the limits of each claim.}
+  {NFX users evaluating suitability, developers making changes and
+   reviewers deciding whether a build is ready to distribute.}
+  {Scope \enspace Product requirements and verification baseline}
+
+\section{Product and terminology}
+\lead{NFX is a library for creating, reading and editing a defined subset
+of NITF 2.1 files. It preserves supplied imagery and metadata. The caller
+remains responsible for the truth of the measurements and profile choices.}
+
+\subsection{Interpretation}
+A requirement uses \emph{shall} for an acceptance condition. Each ID
+maps to one or more cases in the two test plans. A target release or
+planned test environment is distinct from a measured result. See the
+\guide{Unit test coverage} volume for executed scope. This baseline
+describes the implementation available for review. It does not confer a
+certification, security approval or release designation.
+
+\begin{tabularx}{\linewidth}{@{}P{1.42in}Y@{}}
+\toprule
+\thd{Term}&\thd{Meaning in this baseline}\\
+\midrule
+NITF&National Imagery Transmission Format. NFX writes version 2.1.\\
+TRE&Tagged record extension with a tag, declared payload length and
+payload bytes. A logical attachment can occupy several physical records.\\
+DES&Data extension segment. A DES may carry user content, typed sensor
+metadata or automatically derived TRE overflow.\\
+NC, C5, M5, C8&Uncompressed blocked imagery, predictive lossless JPEG,
+masked predictive lossless JPEG and JPEG2000, respectively.\\
+Source&The file supplying an image whose samples remain deferred.
+Identity checks limit accidental reuse of changed data.\\
+Sample&One component value at one row, column, band and frame.
+A sample limit counts all selected components.\\
+Snapshot&A value captured at attachment or read time. Editing the
+original object does not change the captured value.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Roles and limits}
+The application selects paths, supplies sensor and security metadata,
+sets operational resource budgets and chooses validation policy. NFX
+derives structural fields, checks supported combinations and serializes
+values. The decoder translates supported payloads into significant
+samples. Product-specific naming conventions, reconstruction algorithms,
+classification decisions and upstream sensor estimation remain with the
+application.
+
+\folio{System requirements}{These requirements apply across the API
+boundary. An optional accelerator must preserve public results for the
+intersection of supported input layouts.}
+\req{SYS-01}{Library boundary}
+  {NFX shall expose format-level composition, validation, input and output.
+   It shall accept supplied measurements and existing metadata without
+   assuming a particular platform, sensor system, ingest pipeline or
+   downstream application.}
+\evidence{MT-01, MT-04 through MT-08. Inspect example dependencies.}
+\req{SYS-02}{Deployment}
+  {The MATLAB path shall remain usable without either native gateway.
+   Users shall be able to select the MATLAB reader explicitly. Normal
+   operation shall require neither GDAL nor NITRO. Optional codec builds,
+   independent fixture tools and Coder experiments shall be separable
+   from the ordinary application path.}
+\evidence{MT-09 through MT-11, NT-13. Repeat in a source-only checkout.}
+\req{SYS-03}{Value and sample integrity}
+  {NFX shall preserve supported unsigned native array classes and sample
+   values, band and frame order, and the bytes of unchanged compressed
+   snapshots. It shall not stretch or resample a full-resolution read.
+   Reduction shall require an explicit request on a supported layout.}
+\evidence{MT-02, MT-09 through MT-13, NT-03, NT-05 and NT-09.}
+\req{SYS-04}{Scope and failure}
+  {The reader shall accept the documented writer subset and the additional
+   supported predictive JPEG layouts. It shall distinguish unsupported
+   encodings, malformed inputs, unavailable dependencies, invalid requests
+   and exceeded resource budgets. A successful generic read shall make
+   no implicit assertion of compliance with a product profile.}
+\evidence{MT-05 through MT-13, NT-01, NT-06, NT-12 and NT-13.}
+\req{SYS-05}{Platform objectives}
+  {The MATLAB implementation shall target R2023b and later. Host-specific
+   I/O and optional gateways shall be isolated from the portable Coder
+   probes. The native reader shall use C++17 without a dependency on
+   MATLAB headers in the core library.}
+\evidence{Build both paths. Record the releases actually tested and any
+unavailable Coder or compiler configuration.}
+
+\folio{Format limits and reference set}{These are storage and validation
+bounds for MAT-01 through MAT-08. Every applicable bound must hold at
+the same time. A legal field value does not guarantee a legal file.}
+\subsection{Limits on a supported NITF 2.1 file}
+\begin{tabularx}{\linewidth}{@{}P{1.68in}Y@{}}
+\toprule
+\thd{Field or structure}&\thd{Acceptance condition}\\
+\midrule
+Security and directory&Explicit U for unclassified content. At least
+one image, text or DES. At most 999 of each, including any automatic
+overflow DESs. No graphics or reserved extension segments.\\
+File and image lengths&At most 999,999,999,998 bytes per file and
+999,999 bytes for its header. Image data at most 9,999,999,998
+bytes per segment and image subheader at most 999,998 bytes.\\
+Image axes&Each significant dimension from 1 through 99,999,999.
+From 1 through 99,999 bands, subject to representation and profile.
+At most 9,999 blocks on either axis.\\
+Text and DES&From 1 through 99,998 payload bytes for STA text and
+1 through 999,999,998 for a DES. Each subheader at most 9,998 bytes.\\
+TRE framing&A six-character tag and five decimal length digits, then
+1 through 99,999 payload bytes. A record definition can impose a smaller
+limit. Overflow moves complete records.\\
+\bottomrule
+\end{tabularx}
+The format bounds apply independently of the caller's hard budgets.
+The writer shall reject a directory length that would require a reserved
+sentinel or truncation. A supported profile can impose narrower limits.
+
+\subsection{Reference set for a discrepancy review}
+\begin{tabularx}{\linewidth}{@{}P{1.68in}Y@{}}
+\toprule
+\thd{Definition}&\thd{Where to start}\\
+\midrule
+Joint BIIF Profile 2025.1&File and image structure, count and length
+fields, allowed encodings and complexity rules. See Tables 5.11-1
+and 5.13-1 for the main header and image subheader.\\
+STDI-0002&Use the applicable extension definition. Examples include
+Volume 1 Appendices P, U, X, Z and AF for GEOSDE, RSM, BANDSB,
+SENSRB and motion. For GLAS/GFM consult Volume 1 Appendix AH and
+Volume 2 Appendix M.\\
+NGA.STND.0072&SNIP 1.2 Change Notice 1, selected airborne
+nonrectified multispectral imagery (MSI).\\
+NGA.STND.0044&Motion Imagery Extensions 1.3.3. For camera identifiers
+also consult MISB ST 1204.3.\\
+\bottomrule
+\end{tabularx}
+Use the field reference returned by validation to narrow a disagreement.
+Retain the applicable edition, exact input and disputed byte range.
+
+\folio{MATLAB API requirements}{A MATLAB user works with value objects.
+Mutation syntax creates an updated value. An operation that returns a
+modified file, image or attachment must have its result retained.}
+\subsection{Container and imagery}
+\req{MAT-01}{Construction and ordering}
+  {A file shall accept a file header, supported images, standard text,
+   data extensions and legal metadata. It shall preserve the order of
+   members of each segment kind. Counts, stored lengths, directory
+   fields and complexity shall derive from current content. Unsupported
+   security markings and segment kinds shall fail explicitly.}
+\req{MAT-02}{Layout}
+  {An image shall accept a dense, real \code{uint8} or \code{uint16}
+   array in row, column, band and frame order. Still image representations
+   shall include MONO, RGB and MULTI within their band rules. Default
+   uncompressed blocks shall be 1024 by 1024 with zero padding at partial
+   edges. The header shall reflect current dimensions and storage.}
+\req{MAT-03}{Precision}
+  {Automatic right-justified ABPP shall cover the largest significant
+   sample across all bands and frames, with at least one bit. Specialized
+   quality and cloud content shall honor additional minima. Automatic
+   left justification shall use the storage width. Explicit precision
+   shall fit the samples and padding bits. Assignment shall refresh the
+   derived statistics without shifting values.}
+\req{MAT-04}{Editable header content}
+  {NFX shall preserve valid supplied geographic fields, band descriptors,
+   timestamps and display relationships. Each image shall support its
+   own zero through nine comments with 80 character positions per
+   serialized comment. Conflicting structural and descriptive fields
+   shall be diagnosed before publication.}
+\req{MAT-05}{Text and extension segments}
+  {Standard text shall normalize input line endings to CR/LF and retain
+   supported text characters. Raw DESs shall preserve supplied octets
+   and declared type-specific subheader content. The library shall
+   distinguish structural checks on raw DESs from typed verification.}
+\evidence{MT-01 through MT-04, MT-07, MT-09, MT-14.}
+
+\folio{MATLAB metadata and models}{The API keeps attachment identity
+separate from the position of a physical record on the wire.}
+\req{MAT-06}{TRE composition}
+  {Editable TRE values shall serialize into validated snapshots through
+   composition. Owners shall preserve order, support removal by attachment
+   ID and reject illegal placement. Typed retrieval shall select by
+   one-based occurrence or ID and return an independent value. An absent
+   occurrence shall allow a default scalar with a false success flag.}
+\req{MAT-07}{Physical storage and unknown tags}
+  {NFX shall derive extension areas and overflow DES references without
+   splitting a physical TRE. A well-framed unknown TRE shall retain its
+   tag and raw payload for inspection, removal or generic rewriting.
+   Recognized malformed content shall not be silently accepted as
+   unknown. Incomplete semantic coverage shall be visible to the caller.}
+\req{MAT-08}{Payload semantics}
+  {Concrete TREs shall follow the supported field widths, order, character
+   classes, binary representations, optional discriminators, bit masks,
+   repeated groups and count relationships. The four RPC00B coefficient
+   arrays shall each contain twenty values. Binary engineering data
+   shall preserve its serialized bytes.}
+\req{MAT-09}{SENSRB}
+  {The writer shall partition overflowing module 12 time series into
+   consecutive physical instances with the required continuation fields.
+   The reader shall reassemble a logical series per type, retaining
+   the original sample order and duplicate timestamps. Removing a
+   logical attachment shall remove the entire continuation group.}
+\req{MAT-10}{Model consistency}
+  {RSM sections, domains, adjustment and error data shall obey supported
+   association and dimensional constraints. Typed GLAS/GFM extensions
+   shall preserve their timing, associations and data. Editing a verified
+   raw segment shall invalidate stale typed evidence. Validation shall
+   distinguish stored from effective frame context.}
+\evidence{MT-03 through MT-08 and MT-13.}
+
+\callout{Documented SENSRB exception}{At content level 8, a Pushbroom
+or Whiskbroom record may omit the entire velocity module. A partial
+module remains invalid. This is a compatibility deviation from STDI-0002
+Vol.~1, App.~Z, SENSRB 2.3, 19 June 2025, section Z.5.1.2,
+Table Z.5.1-1 footnote a (Z-54) and section Z.5.10 (Z-96).}
+
+\folio{MATLAB input and selection}{The initial file read is a metadata
+operation by default. Loading, indexing and cropping are distinct
+requests, with different output and budget semantics.}
+\req{MAT-11}{Deferred input}
+  {The default file read shall return supported headers, TREs, text
+   and DES content while skipping image payloads. \code{readAll=true}
+   shall request all imagery. \code{readSegment} shall select distinct
+   one-based segments. Combining both requests shall fail.}
+\req{MAT-12}{Retained and temporary values}
+  {A file or image read method shall return an updated value on success
+   and preserve the input value on failure. Temporary access to
+   \code{image.data} shall make samples available without modifying the
+   owning file. Display shall leave deferred samples unread. Explicit
+   loading shall retain pixels independently of the original path.}
+\req{MAT-13}{Source integrity}
+  {Before consuming deferred content, NFX shall check the retained file
+   size, modification time and captured file and image headers. It shall
+   reject observed changes during I/O and preserve the caller's value.
+   A stale source or unavailable explicitly requested backend shall
+   result in a diagnostic.}
+\req{MAT-14}{Regions}
+  {An image shall return all bands and frames in the requested inclusive,
+   one-based source rectangle by default. \code{Frame=k} shall select a
+   single stored frame. JPEG2000 shall support levels 0 through 5.
+   Each interval endpoint shall map to the ceiling of its coordinate
+   divided by two to the requested power. Partial results shall not
+   mark a deferred image loaded or certify skipped content.}
+\req{MAT-15}{Optional image indexing}
+  {Users shall be able to prepare per-value image indexes during or after
+   input. Index construction shall retain no decoded samples, open
+   handles or process-wide cache. Repeated regions shall agree with
+   ordinary reads. Indexing shall preserve source checks and explicit
+   byte budgets. Unindexed reads shall remain available.}
+\evidence{MT-09 through MT-14 and NT-13.}
+
+\folio{MATLAB encoding and validation}{Use a separate profile decision
+when product-specific metadata is required.}
+\req{MAT-16}{Compression}
+  {Image compression shall support the documented lossless NPJE and
+   EPJE configurations through the Windows CLI or optional OpenJPEG MEX.
+   NFX shall derive the original J2KLRA and rate metadata and check
+   codestream consistency. Pixel replacement shall discard stale codec
+   snapshots. A loaded C5 or M5 image shall support unchanged rewriting
+   through its original encoded bytes.}
+\req{MAT-17}{Masked imagery}
+  {The reader shall handle supported BMR and TMR combinations, omitted
+   M5 blocks, justified fill values and flagged pad pixels. A logical
+   mask shall identify omitted cells and matching pixels in flagged
+   blocks. RGB requires all components to match.}
+\req{MAT-18}{Generic and selected-profile validation}
+  {Generic validation shall check the supported container, current
+   metadata, owner rules and cross-segment relationships. Requested
+   SNIP checks shall enforce the implemented SNIP 1.2 CN1 airborne
+   nonrectified MSI case and its filename rules. Unknown semantics
+   or unsupported profile inputs shall not be reported as compliant.}
+\req{MAT-19}{File publication}
+  {The writer shall check requested content before replacing an existing
+   destination, default to no overwrite, stage incomplete output privately
+   and clean it up on failure. A bounded-memory validated route shall
+   avoid retaining all deferred samples at once. Explicit structural
+   copying shall preserve eligible payload bytes, enforce source checks
+   and distinguish its guarantees from full sample validation.}
+\req{MAT-20}{Collections}
+  {The format layer shall plan supported original-resolution motion files,
+   references and manifest content from caller-supplied definitions.
+   Planning shall not perform application-specific sensor modeling or
+   encoding. The reader shall expose context completeness and allow
+   incremental access. A collection write shall preflight destinations
+   and publish its manifest last. Failures shall identify any published members.}
+\evidence{MT-05, MT-07 through MT-14.}
+
+\folio{Write modes and collection access}{The following acceptance
+conditions refine MAT-14, MAT-19, MAT-20 and MAT-22. A deferred
+input remains associated with its source until explicitly loaded.}
+\subsection{Deferred writer}
+\begin{tabularx}{\linewidth}{@{}P{1.27in}Y Y@{}}
+\toprule
+\thd{Condition}&\thd{Default write}&\thd{PassThrough=true}\\
+\midrule
+Deferred image&Decode and validate one complete image at a time.
+Release temporary samples before starting the next.&Check the layout
+and storage framing and reproduce the original payload exactly.
+No sample-dependent guarantee applies.\\
+Loaded image&Use the current pixels and any preserved codec snapshot.&
+Use the same loaded-image path as the default write.\\
+Edited storage&Derive NC blocking, padded lengths and automatic
+precision. Require consistent compression metadata.&Reject deferred
+changes to storage geometry, precision, justification, category or
+band interpretation.\\
+Profile&Enforce requested supported SNIP checks before replacement.&
+Reject a simultaneous SNIP compliance request.\\
+Budget&Limit deferred input bytes per file and samples per decode.&
+Apply the deferred input limit. Never charge a sample that was
+not decoded.\\
+\bottomrule
+\end{tabularx}
+Structural transfer shall inspect NC edge padding, predictive JPEG
+frame boundaries and applicable masks, or JPEG2000 profile markers,
+ordered tile parts, packet lengths and final marker. Neither a previous
+index nor a valid file directory shall replace those checks.
+
+\subsection{Incremental motion input}
+The collection default shall remain eager. With \code{readAll=false},
+the reader shall charge the aggregate metadata and defer all member
+imagery, including quick looks. A successful \code{readBlock(k)}
+shall retain one available block in the returned collection and
+preserve previously loaded values. An unavailable block shall remain
+unavailable. Frame reads of NC temporal blocks shall fetch only
+the requested frame's planes within intersecting blocks. When source
+imagery is pending, collection writes shall finish staging every
+member before publishing any member.
+\evidence{MT-08 through MT-14, including storage and publication faults.}
+
+\folio{MATLAB diagnostics and resource policy}{The caller decides how
+much data to request. A warning threshold is independent of a hard limit.}
+\req{MAT-21}{Failure reporting}
+  {Checked read methods shall provide a logical success value and a
+   diagnostic with a code and message, source path, scope, one-based
+   segment index and zero-based offset where available. Results shall
+   distinguish metadata coverage, external context and pixel completeness.
+   Initial read failure shall return a default value.}
+\req{MAT-22}{Budgets}
+  {Explicit \code{MaxBytes} and \code{MaxPixels} shall be positive finite
+   integer budgets. Defaults shall be \code{flintmax}. A subsequent
+   operation shall inherit its applicable read settings unless overridden.
+   A read exceeding a limit shall fail with \code{ResourceLimit}.
+   Metadata-only reads shall not charge for skipped image payloads.}
+\req{MAT-23}{Memory advisory}
+  {Estimated buffer use above 4 GiB shall warn by default and continue
+   when allocations and explicit limits permit. An infinite warning
+   threshold shall suppress this advisory. Status reporting shall not
+   translate a caller-promoted memory warning into an ordinary I/O error.}
+\req{MAT-24}{Routing}
+  {The MATLAB API shall support automatic, MATLAB and native routing.
+   Codec-specific JPEG2000 options shall allow the separate OpenJPEG
+   adapter. Explicit per-call choices shall override retained preferences.
+   Unsupported native layouts shall remain readable through MATLAB where
+   the source implementation supports them.}
+\evidence{MT-09 through MT-16, NT-13 and NT-14.}
+
+\begin{tabularx}{\linewidth}{@{}P{1.58in}Y@{}}
+\toprule
+\thd{Boundary}&\thd{Implication for callers}\\
+\midrule
+Initial file read&Budget for retained metadata plus requested stored
+content and any explicit index preparation.\\
+Deferred read&Budget for new encoded bytes and the retained sample set.\\
+Region&Budget for the necessary blocks, tile parts or directory scan.
+Count significant output samples.\\
+Memory estimate&Allow separately for the MATLAB runtime, codec scratch
+space, other sessions and caller-owned copies.\\
+\bottomrule
+\end{tabularx}
+
+\folio{Native API requirements}{The standalone header
+\code{native/include/nfx/reader.hpp} defines the public C++ contract.
+Its inputs are payloads and layouts supplied by a container layer.}
+\req{NAT-01}{Storage ownership}
+  {The reader shall borrow caller-owned input, directory and result
+   buffers for one synchronous call. The caller shall keep them alive
+   and prevent overlap between writable storage and other views. The
+   result shall be column-major with row, column, band and frame order.
+   Plan functions shall expose the dimensions needed for allocation.}
+\req{NAT-02}{Checked ranges}
+  {The reader shall reject invalid byte subranges, zero required extents,
+   arithmetic overflow, unsupported precision and null, incorrectly sized
+   or misaligned destinations. It shall apply sample budgets before
+   decoding. A failed decode shall invalidate the complete result.}
+\req{NAT-03}{NC}
+  {The NC decoder shall accept the supported B, F and T layouts with
+   8-bit or big-endian 16-bit input. It shall require the exact padded
+   length, return significant samples in native storage and reject
+   nonzero NC edge padding.}
+\req{NAT-04}{Predictive JPEG}
+  {The planner shall accept supported one-frame monochrome B at 2--16
+   bits and RGB P at 8 bits, with block extents at most 65,500. It shall
+   verify directory count, mask prefix, fill range, contiguity and frame
+   boundaries. A planned crop shall describe its output dimensions.}
+\req{NAT-05}{Predictive decode}
+  {The decoder shall verify the selected SOF3 scans, including predictors,
+   point transformation, entropy data and restarts. It shall fill omitted
+   M5 regions, check supplied pad flags against significant pixels and
+   exclude storage padding from output.}
+\evidence{NT-01 through NT-08 and MT-10.}
+
+\folio{Native wavelet and integration requirements}{The MATLAB caller
+owns profile policy. The core checks the supplied geometry and the
+destinations before decoding work starts.}
+\req{NAT-06}{Wavelet input}
+  {The wavelet planner shall check raw JPEG2000 framing, SIZ, common
+   unsigned component precision, unit sampling, zero origins, supported
+   1024-square tiling and bounded tile count. It shall return the full
+   source shape. The requested output shape shall derive from the
+   resolved region.}
+\req{NAT-07}{Regions and batches}
+  {A native region shall use zero-based origins and positive extents on
+   its requested grid. All-zero selection shall mean the full level-zero
+   source. JPEG2000 shall permit levels 0--5. Batch planning shall
+   validate all member shapes and destinations and the aggregate output
+   sample count.}
+\req{NAT-08}{Worker control}
+  {The reader shall cap a positive worker budget at available hardware
+   concurrency. JPEG2000 pool coordinators are additional to the codec
+   worker budget. Concurrent operations shall use
+   disjoint destinations. Workers shall join before a call completes.
+   Failure ordering shall be independent of completion order.}
+\req{NAT-09}{Diagnostics}
+  {The public C++ error record shall carry a category, message,
+   payload-relative byte offset where available and a one-based failed
+   job index when applicable. Callers shall discard partial results and
+   handle standard allocation and runtime failures at their boundary.}
+\req{NAT-10}{Gateway}
+  {The optional MATLAB gateway shall check version compatibility, create
+   MATLAB-owned output arrays and return actionable errors through the
+   public read interface. Public selections shall produce identical
+   samples and masks across qualified backends.}
+\evidence{NT-09 through NT-14, MT-10, MT-11 and MT-13 through MT-16.}
+
+\callout{Excluded native features}{No standalone NITF file parser,
+C5/M5 encoder, general-purpose JPEG2000 transcode API or native writer
+is promised. A successful payload decode does not certify NITF metadata
+or a product-specific profile.}
+
+\folio{Acceptance and change control}{Keep the scope of evidence visible
+when a requirement changes or a new input family is introduced.}
+\req{VER-01}{Independent verification}
+  {A candidate shall include independent byte checks and sample
+   comparisons in addition to NFX round trips. Supported positive
+   inputs and expected rejections shall be reported separately.
+   Repeated measurements shall identify workload, release, decoder,
+   machine, sample count and thread request.}
+\req{VER-02}{Regression and delivery}
+  {Changes shall preserve first-class MATLAB execution. Reader
+   modifications shall have source-only and accelerated evidence where
+   applicable. Native changes shall be exercised under the supported
+   memory instrumentation. Measured coverage shall identify which files
+   and configurations were included. Unrun cases shall remain visible.}
+\evidence{MT-01 through MT-16, NT-01 through NT-14, both test records and
+the coverage volume.}
+
+\subsection{Which evidence answers the question?}
+\begin{tabularx}{\linewidth}{@{}P{1.18in}Y P{1.84in}@{}}
+\toprule
+\thd{Scope}&\thd{Decision}&\thd{Primary evidence}\\
+\midrule
+SYS-01--05&Can the application use the library independently?&
+Clean checkout, dependency and build checks\\
+MAT-01--10&Are samples and metadata represented faithfully?&
+Byte oracles, known payloads and model fixtures\\
+MAT-11--15&Can the requested subset be read consistently?&
+Full-read comparisons, bounds and stale sources\\
+MAT-16--20&Can the resulting product be validated and transferred?&
+Independent readers and publication failure cases\\
+MAT-21--24&Do routing, limits and failures preserve the contract?&
+Backend comparisons and limit tests\\
+NAT-01--10&Does the payload decoder respect storage and budgets?&
+CTest, sanitizer and gateway tests\\
+VER-01--02&Is the evidence adequate for the proposed deployment?&
+Selections, results and open gaps\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Standards and evidence boundaries}
+Use the applicable NITF 2.1 and Joint BIIF Profile definitions, the
+implemented STDI-0002 appendices, the selected SNIP case and applicable
+motion profile when adjudicating a disagreement. The MATLAB guide lists
+implemented classes from the checkout. This inventory does not assert
+exhaustive coverage of the live registry. Keep independent standards and
+generated evidence local to the review environment.
+\folio{Verification by requirement}{Use this matrix to find a starting
+test for each requirement. The test plans describe the input, execution
+and acceptance conditions.}
+Each MATLAB name identifies a class in \code{tests/nfx}. File names
+ending in \code{.cpp} identify programs in \code{native/tests}. A row
+is a verification assignment. It does not establish that a particular
+configuration has run or passed. Record the platform, corpus, options
+and outcomes in the test record.
+\newcommand{\trace}[3]{\tagid{#1}&#2&#3\\}
+\begingroup\small
+\begin{longtable}{@{}P{.87in}P{1.98in}P{3.40in}@{}}
+\toprule\thd{ID}&\thd{Cases}&\thd{Representative test sources}\\
+\midrule\endhead
+\bottomrule\endfoot
+\trace{SYS-01}{MT-01, MT-04, MT-08}{ContainerTest, MIECollectionTest}
+\trace{SYS-02}{MT-09, MT-11, NT-13}{NativeReaderTest, JPEG2000ReadTest}
+\trace{SYS-03}{MT-02, MT-13, NT-03}{StorageShapeTest, InteroperabilityTest}
+\trace{SYS-04}{MT-03, MT-09, NT-06}{UnknownTRETest, ReaderRobustnessTest}
+\trace{SYS-05}{MT-09, NT-01, NT-13}{CoderKitTest, NativeReaderTest}
+\trace{MAT-01}{MT-01, MT-03}{CompositionTest, SegmentCountTest}
+\trace{MAT-02}{MT-01, MT-14}{LayoutTest, WriterTest, ReaderScaleTest}
+\trace{MAT-03}{MT-02, MT-12}{ABPPTest, DeferredWriteTest}
+\trace{MAT-04}{MT-01, MT-02}{HeaderTest, ImageBandFieldsTest}
+\trace{MAT-05}{MT-01, MT-07}{ContainerTest, SensorDESHeaderTest}
+\trace{MAT-06}{MT-03}{TREInspectionTest, TREDeserializeTest}
+\trace{MAT-07}{MT-03, MT-13}{UnknownTRETest, OverflowTest}
+\trace{MAT-08}{MT-04, MT-05}{AdditionalTRETest, SpectralTRETest}
+\trace{MAT-09}{MT-05}{SensorContinuationTest, SensorSeriesReadTest, SensorVelocityCompatibilityTest}
+\trace{MAT-10}{MT-06, MT-07, MT-08}{RSMSetTest, GLASFileTest, FrameContextTest}
+\trace{MAT-11}{MT-09, MT-13}{FileReadTest, DeferredReadTest}
+\trace{MAT-12}{MT-09, MT-12}{DeferredReadTest, DeferredWriteTest}
+\trace{MAT-13}{MT-09, MT-12}{ImageIndexTest, DeferredWriteTest}
+\trace{MAT-14}{MT-10, MT-11, MT-12}{ImageRegionTest, WaveletRegionTest}
+\trace{MAT-15}{MT-12, MT-16}{ImageIndexTest, ReaderToolsTest}
+\trace{MAT-16}{MT-10, MT-11, MT-13}{OpenJPEGTest, OpenJPEGMexTest, LosslessJPEGTest}
+\trace{MAT-17}{MT-10, NT-07}{MaskedJPEGTest, NativePixelReaderTest}
+\trace{MAT-18}{MT-06, MT-07, MT-08}{SNIPProfileTest, ReaderAcceptanceTest}
+\trace{MAT-19}{MT-01, MT-12, MT-14}{FileSystemTest, DeferredWriteTest}
+\trace{MAT-20}{MT-08, MT-12, MT-14}{CollectionReadTest, MIEManifestTest, CompressedScaleTest}
+\trace{MAT-21}{MT-09, MT-13, NT-13}{ReaderRobustnessTest, NativeReaderTest}
+\trace{MAT-22}{MT-09, MT-12, MT-14}{ReadMemoryTest, ReaderScaleTest}
+\trace{MAT-23}{MT-09, MT-12}{ReadMemoryTest, ImageIndexTest}
+\trace{MAT-24}{MT-11, NT-13, NT-14}{NativeWaveletTest, NativeReaderTest}
+\trace{NAT-01}{NT-02, NT-03, NT-05}{reader\_tests.cpp, jpeg\_tests.cpp}
+\trace{NAT-02}{NT-01, NT-02, NT-06}{reader\_tests.cpp, jpeg\_tests.cpp}
+\trace{NAT-03}{NT-03, NT-04, MT-10}{reader\_tests.cpp, NativePixelReaderTest}
+\trace{NAT-04}{NT-05, NT-06, NT-07}{jpeg\_tests.cpp, MaskedJPEGTest}
+\trace{NAT-05}{NT-07, NT-08, MT-10}{jpeg\_tests.cpp, ImageRegionTest}
+\trace{NAT-06}{NT-09, MT-11}{wavelet\_tests.cpp, JPEG2000ReadTest}
+\trace{NAT-07}{NT-10, NT-11, MT-11}{wavelet\_tests.cpp, WaveletRegionTest}
+\trace{NAT-08}{NT-08, NT-10, NT-11}{jpeg\_tests.cpp, wavelet\_tests.cpp}
+\trace{NAT-09}{NT-08, NT-12, NT-13}{wavelet\_tests.cpp, NativeWaveletTest}
+\trace{NAT-10}{NT-13, NT-14, MT-13}{NativeReaderTest, OpenJPEGMexTest}
+\trace{VER-01}{MT-13, MT-15, MT-16, NT-14}{InteroperabilityTest, ReaderToolsTest}
+\trace{VER-02}{MT-14, NT-13, NT-14}{ReaderScaleTest, NativeReaderTest}
+\end{longtable}
+\endgroup
+
+\subsection{Checks outside the unit suite}
+SYS-01 also needs a review of application dependencies. For SYS-05,
+record the MATLAB releases actually used and the outcome of any
+licensed Coder run. VER-01 and VER-02 require the independent inputs,
+performance records, native instrumentation and execution logs in
+addition to a passing test selection. See the coverage volume for
+the difference between a line hit and a verified behavior.
+\end{document}

@@ -1,0 +1,367 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\begin{document}
+\manual{04}{Build and installation}{Build and\\installation}
+  {Set up MATLAB from source, build either optional gateway, run the
+   standalone native tests and reproduce the technical manuals.}
+  {Developers, test leads and maintainers preparing a working checkout
+   or a controlled offline build.}
+  {Scope \enspace MATLAB source, Windows x64 accelerators and document tools}
+
+\section{Choose an installation}
+\lead{The smallest installation is the \code{src} folder on MATLAB's
+search path. Choose additional components by the operations you need.}
+\begin{tabularx}{\linewidth}{@{}P{1.9in}Y P{1.8in}@{}}
+\toprule
+\thd{Goal}&\thd{Components}&\thd{First check}\\
+\midrule
+Create NC, read supported files, edit metadata &
+MATLAB, NFX source, access to any required image reader functions &
+\code{which nfx.File -all}\\
+Encode NPJE or EPJE using an executable &
+Windows, pinned OpenJPEG CLI distribution &
+\code{opj_compress -h}\\
+Encode in memory or use the original JPEG2000 decoder &
+OpenJPEG MEX, built once for the target platform &
+\code{buildOpenJPEGMex()}\\
+Accelerate NC, C5, M5 and C8 decoding &
+C++17 reader, two codec libraries and reader MEX &
+\code{buildNativeReader()}\\
+Embed a payload decoder in a C++ application &
+CMake, C++17 compiler and both codec development libraries &
+\code{ctest} in the build tree\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Reference platform}
+NFX targets MATLAB R2023b and later. The local development configuration
+uses MATLAB R2026a on 64-bit Windows. The test plans distinguish target
+support from execution evidence. Run the full suite with Image Processing
+Toolbox for the independent MATLAB NITF reader checks. The Java runtime
+supports temporary files, path resolution and test digests. Keep it
+enabled. The ordinary source installation requires no MATLAB Coder,
+Python, GDAL, NITRO or native compiler.
+
+\subsection{Record the checkout}
+From the repository root, record the commit, any local changes, installed
+products, compiler selection and build options alongside the results.
+\begin{terminal}
+git rev-parse HEAD
+git status --short --branch
+\end{terminal}
+Keep external files, generated images, binary libraries and reports in
+their ignored working directories. Build and test with space for large
+fixtures on both the MATLAB temporary drive and the checkout drive.
+
+\folio{Install the MATLAB source}{Open the NFX checkout as the current
+folder. Add only its \code{src} directory to the saved MATLAB path.}
+\subsection{Using the desktop}
+\begin{enumerate}
+\item Open the path manager from Home, then Set Path. Choose Add Folder.
+Select the directory containing \code{+nfx}. MATLAB resolves the package
+from this parent.
+\item Remove any paths to stale checkouts or build snapshots. Avoid
+adding the entire repository tree. Tests and generated reports can
+contain copies of source files.
+\item Save the change if you want it to persist. Restart MATLAB if a
+previously loaded class definition is still in use. Run the following
+from the checkout root.
+\end{enumerate}
+\begin{matlab}
+which nfx.File -all
+which nfx.ImageSegment -all
+assert(ismethod('nfx.File', 'read'))
+disp(version)
+disp(computer('arch'))
+\end{matlab}
+
+\subsection{Smoke test without a binary}
+\begin{matlab}
+h = nfx.FileHeader(ostaid='EXAMPLE', fsclas='U', ...
+    fdt='20261215120000');
+ih = nfx.ImageHeader(iid1='CHECK', isclas='U', ...
+    idatim='20261215120000', irep='MONO', icat='VIS');
+data = reshape(uint16(1:120), 10, 12);
+src = nfx.File(header=h) + nfx.ImageSegment(data, header=ih);
+out = [tempname '.ntf'];
+src.write(out);
+[copy, ok, s] = nfx.File.read(out, readAll=true, Backend="matlab");
+assert(ok, '%s', s.message)
+assert(isequal(data, copy.images(1).data))
+delete(out)
+\end{matlab}
+The example deletes only its own newly created file. For repeated test
+runs the root-level \code{runTests} function temporarily adds the
+required helper paths through fixtures.
+
+\callout{Portable use}{A clean checkout can use the MATLAB reader even
+when a build machine has no accelerator installed. Explicitly select
+\code{Backend="matlab"} to compare the same input on a machine that has
+both gateways.}
+
+\folio{Install the optional encoder}{Choose the command-line distribution
+for a compiler-free Windows installation. Choose the OpenJPEG MEX for
+in-memory encoding or to avoid CLI raw-reader limitations.}
+\subsection{Windows command line}
+Run the following in PowerShell from the project root.
+\begin{terminal}
+$encoder = .\tools\setupOpenJPEG.ps1
+& $encoder -h
+\end{terminal}
+The script downloads the Windows x64 ZIP if absent, checks its SHA-256
+and expands it under \code{artifacts/openjpeg/2.5.4}. Keep the distribution
+together so the executable can load its dependencies. Check for the
+2.5.4 version string in the help output. In MATLAB set a local variable
+to the path printed by the script.
+\begin{matlab}
+encoder = fullfile(pwd, 'artifacts', 'openjpeg', '2.5.4', ...
+    'openjpeg-v2.5.4-windows-x64', 'bin', 'opj_compress.exe');
+assert(isfile(encoder))
+data = reshape(uint16(0:4095), 64, 64);
+encoded = nfx.JPEG2000(data, encoder, Profile="NPJE");
+disp(encoded.metrics)
+\end{matlab}
+An explicit executable path selects the CLI in automatic encoding mode.
+\code{NFX_OPENJPEG} supplies a default path to the optional test runner
+and benchmarks. The CLI stages raw input and an output codestream in a
+temporary folder. Budget for both. Some 2.5.4 builds reject valid raw
+layouts when width, height, component count and bit depth share a set
+bit. For \code{nfx:OpenJPEGRawLayout}, use the in-memory encoder.
+
+\subsection{In-memory encoder}
+Install the Windows compiler prerequisites on the next page first.
+\begin{matlab}
+mex -setup C++
+binary = buildOpenJPEGMex();
+assert(isfile(binary))
+encoded = nfx.JPEG2000(data, Backend="mex", Profile="EPJE");
+disp(encoded.metrics)
+\end{matlab}
+The build compiles \code{src/+nfx/+internal/openjpegMex.cpp} with the
+static OpenJPEG library. The resulting \code{openjpegMex.mexw64} resides
+beside the adapter source. Omit the executable argument when explicitly
+selecting the MEX.
+
+\folio{Build the Windows reader}{Use the same compiler and runtime family
+for the C++ library, codec archives and MATLAB gateway.}
+\subsection{Toolchain checklist}
+Install Visual Studio 2022 or Build Tools with x64 C++ tools, the Windows
+SDK, CMake 3.21 or newer and the components needed for your chosen
+instrumentation. The MATLAB build scripts require the selected C++
+configuration identifier \code{MSVCPP170} and a \code{win64} MATLAB
+process. Windows PowerShell, \code{tar.exe} and ZIP extraction must work.
+Use a writable checkout. Quoted paths can contain spaces. Avoid shell
+expansion characters in the checkout, temporary and executable paths.
+
+\begin{matlab}
+mex -setup C++
+cfg = mex.getCompilerConfigurations('C++', 'Selected');
+assert(strcmp(cfg.ShortName, 'MSVCPP170'))
+disp(cfg.Location)
+binary = buildNativeReader();
+assert(isfile(binary))
+which nfx.internal.readerMex -all
+\end{matlab}
+Pass \code{CMake=pathToExe} to either MATLAB build function to override
+the default. The scripts first look for the CMake tools bundled with
+Visual Studio and then use PATH. The matching \code{ctest.exe} must be
+beside \code{cmake.exe}.
+
+\subsection{Build sequence}
+\begin{enumerate}
+\item The helper verifies cached source archives or downloads the pinned
+versions. It extracts sources into \code{artifacts}. Local edits to
+extracted sources are disposable.
+\item CMake builds static TurboJPEG and OpenJPEG libraries. The private
+OpenJPEG build disables the initial thread-count environment lookup.
+The caller controls the budget. NFX leaves the system CLI unchanged.
+\item The script builds the C++17 static library and executes all three
+CTest programs. A failure stops the build before the gateway is linked.
+\item MATLAB clears the current process's loaded adapter and uses the
+interleaved-complex MEX API to link \code{native/mex/readerMex.cpp}.
+The new \code{readerMex.mexw64} is written under \code{src/+nfx/+internal}.
+\end{enumerate}
+Both gateways use the same private OpenJPEG build tree. Build serially.
+Close other processes holding an old binary before replacing it. The
+native reader requires no encoder installation at runtime.
+
+\folio{Reproduce an offline build}{Prepopulate the archive cache while
+connected, then copy the verified archives into the same relative paths
+on the build machine.}
+\subsection{Pinned inputs}
+The names below are relative to the repository root. The helper scripts
+contain the upstream download locations and the complete pin values.
+\begin{terminal}
+artifacts/libjpeg-turbo/libjpeg-turbo-3.2.2.tar.gz
+6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
+
+artifacts/openjpeg/openjpeg-2.5.4-source.zip
+1048d084b89ac1587e3b0dca00b863a757fed2bc1804c6355eb4bce9090356b7
+
+artifacts/openjpeg/openjpeg-v2.5.4-windows-x64.zip
+655f6111449da83f5424f76d74873116bc01ce50cc10361d2b0b4667c3e5e8c3
+\end{terminal}
+Use the first two archives for the native reader, the second for the
+OpenJPEG MEX and the third for the CLI. A mismatch stops that build.
+Reacquire the intended upstream archive and compare its digest. Preserve
+the original pin until a dependency update has been reviewed.
+\begin{terminal}
+$archive = '.\artifacts\openjpeg\openjpeg-2.5.4-source.zip'
+Get-FileHash -Algorithm SHA256 -LiteralPath $archive
+\end{terminal}
+
+\subsection{Locations after a successful build}
+\begin{tabularx}{\linewidth}{@{}P{1.26in}Y@{}}
+\toprule
+\thd{Component}&\thd{Directory beneath \code{artifacts}}\\
+\midrule
+TurboJPEG & \code{libjpeg-turbo/turbo/Release}\\
+OpenJPEG & \code{openjpeg/static-msvc2022/bin/Release}\\
+Reader & \code{native/msvc2022/Release}\\
+Sanitizer & \code{native/asan/Release}\\
+Coverage & \code{native/coverage/Release}\\
+\bottomrule
+\end{tabularx}
+
+The static archives are \code{turbojpeg-static.lib}, \code{openjp2.lib}
+and \code{nfx_reader.lib}. The build folders also contain temporary
+objects and platform-specific project files. Regenerate them from pinned
+inputs when the compiler root changes. Retain the third-party notices
+with redistributed binaries.
+
+\folio{Build and test without MATLAB}{The core native library and its
+three test executables have no dependency on MATLAB or the MEX headers.}
+\subsection{MSVC helper}
+Adjust the path for the Visual Studio edition installed on the machine.
+\begin{terminal}
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Sanitize
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Coverage
+\end{terminal}
+The three invocations use separate build folders. The sanitizer requires
+MSVC AddressSanitizer. Coverage requires Visual Studio Code Coverage
+Tools and its 64-bit runtime. The coverage helper writes individual
+measurements and \code{coverage/native/cobertura.xml}. Check the CTest
+summary for \code{native_reader}, \code{lossless_jpeg} and
+\code{jpeg2000}. The native test plan describes expected results.
+
+\subsection{Direct CMake build}
+Install the two pinned codec development libraries. Choose a fresh build
+tree for each generator and compiler combination.
+\begin{terminal}
+cmake -S native -B artifacts/native/check -DBUILD_TESTING=ON
+cmake --build artifacts/native/check --config Release
+ctest --test-dir artifacts/native/check -C Release --output-on-failure
+\end{terminal}
+Supply paths at configuration time if CMake cannot discover the libraries.
+Use \code{-DNAME=path} for each entry.
+\begin{tabularx}{\linewidth}{@{}P{2.30in}Y@{}}
+\toprule
+\thd{Cache entry}&\thd{Value}\\
+\midrule
+\code{TURBOJPEG_INCLUDE_DIR}&Directory containing \code{turbojpeg.h}.\\
+\code{TURBOJPEG_LIBRARY}&Full path to the TurboJPEG library.\\
+\code{OPENJPEG_INCLUDE_DIR}&Directory containing \code{openjpeg.h}.\\
+\code{OPENJPEG_CONFIG_DIR}&Generated headers such as \code{opj_config.h}
+when separate from the public include directory.\\
+\code{OPENJPEG_LIBRARY}&Full path to the static OpenJPEG library.\\
+\bottomrule
+\end{tabularx}
+A consuming CMake target can link \code{nfx_reader} and include
+\code{<nfx/reader.hpp>}. For a manual link, also supply the two codec
+libraries and platform thread support. Direct non-Windows builds require
+qualification on the intended toolchain.
+
+\folio{Qualify the installation}{Start with the source-only path, then
+exercise the exact gateways and external data selected for deployment.}
+\begin{matlab}
+results = runTests();
+results = runTests(OpenJPEG=encoder, OpenJPEGMex=true, ...
+    NativeReader=true);
+\end{matlab}
+The first call follows \code{NFX_OPENJPEG} when configured. For a strict
+source-only run, use a checkout containing only tracked files, ensure the
+MATLAB path excludes other installations and pass \code{OpenJPEG=''}.
+The suite errors on failed or incomplete tests. The MATLAB test plan
+describes external files and large-data runs.
+
+\subsection{Portable Coder probes}
+\begin{matlab}
+report = runCoderTests(ReferenceOnly=true);
+archive = exportCoderTests();
+\end{matlab}
+Transfer the source archive to a machine with MATLAB Coder and a supported
+selected C compiler. Extract it, change to the extracted folder and run
+\code{report = runCoderTests()}. Inspect the returned report and retrieve
+the ZIP named by \code{report.archive}. The runner records failures and
+missing prerequisites in its result. A successful return alone does not
+establish compilation. \code{Standalone=true} adds C and C++ generation.
+\code{NoHeap=true} requests additional generation without dynamic
+allocation. Generation and execution are distinct evidence.
+
+\subsection{Resolve common failures}
+\begin{tabularx}{\linewidth}{@{}P{1.7in}Y@{}}
+\toprule
+\thd{Symptom}&\thd{First action}\\
+\midrule
+Missing static \code{read} & Inspect \code{which nfx.File -all}. Remove
+shadow copies and refresh loaded classes.\\
+Compiler rejected & Check Windows architecture and the selected compiler
+short name. Verify that the SDK and CMake components are installed.\\
+Linker cannot replace MEX & Unload the adapter in other MATLAB sessions.
+Rebuild after each process releases the file.\\
+\code{MissingDependency} & Check the required binary and version. For a
+source check, explicitly request MATLAB.\\
+Unexpected decode error & Reproduce with the same input and explicit
+decoder. A corrupt codestream should still fail.\\
+\bottomrule
+\end{tabularx}
+
+\folio{Build the review manuals}{Keep the authored LaTeX and build
+tools under version control. Compiled review PDFs and measurement
+reports stay local.}
+\subsection{Toolchain and commands}
+Install Python 3.10 or later and put \code{pdflatex} on PATH. The
+required packages appear in \code{manuals/nfxmanual.sty}. The tested setup uses
+MiKTeX with automatic installation disabled. Install missing packages
+through the local distribution manager before an offline build.
+\begin{terminal}
+python manuals/build.py
+python manuals/build.py --coverage
+\end{terminal}
+The first command builds all seven volumes without requiring coverage
+reports. The second incorporates the measured MATLAB and native Cobertura
+inputs from \code{coverage/nfx/cobertura.xml} and
+\code{coverage/native/cobertura.xml}. See the coverage manual for how
+to produce the two files at the intended checkout. To include test
+counts, use \code{runManualCoverage} from MATLAB with the root and
+\code{manuals} on its path. Use \code{--source-coverage FOLDER}
+with \code{--coverage} for a second, verified source-only selection.
+The coverage volume describes the two-checkout procedure.
+
+The Python build checks requirement IDs against both plans, checks
+the named test sources and inventories the MATLAB package. Run
+\code{python -m unittest discover -s manuals} to test its input checks.
+The Python commands do not launch MATLAB or fetch a corpus.
+
+\subsection{Inspect the results}
+Open the seven PDFs under \code{output/pdf}. Check the revision, table
+of contents, page links, headings, wrapped examples and coverage input
+dates. A failed build leaves diagnostics under \code{artifacts/manuals}.
+Run \code{git status --short} to confirm that generated files remain
+untracked by Git. The review build does not create a release tag,
+package a toolbox or publish files.
+
+\subsection{Publication checklist}
+\begin{enumerate}
+\item Match the documentation revision to the source checkout. Regenerate
+the measurements with the declared switches and dependencies.
+\item Verify both no-MEX and accelerated paths and record gaps such as
+untested platforms or unavailable Coder licenses.
+\item Review the software requirements, both user guides and both test
+plans alongside the line coverage and independent external results.
+\item Decide separately which binaries and documents to distribute.
+Check the applicable notices and exclude local imagery and test reports.
+\end{enumerate}
+\end{document}

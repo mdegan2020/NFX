@@ -1,0 +1,503 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\begin{document}
+\manual{03}{Native API user guide}{Native API\\user guide}
+  {Decode an image segment into memory with the C++17 reader. Prepare the
+   layout, size the result, select a region and handle failures across a batch.}
+  {Developers who already have an image payload and its layout, or who
+   maintain the MATLAB integration.}
+  {Scope \enspace Standalone reader library and the MATLAB gateway boundary}
+
+\section{Choose the right entry point}
+\lead{Use \code{nfx/reader.hpp} when the calling program already owns
+the image bytes. For a filename, start with \code{nfx.File.read} in MATLAB.}
+
+The native library accepts a borrowed byte range and returns native
+samples in caller-owned storage. It has no path argument, file object,
+component registry or global image cache. It leaves the NITF file
+directory, security fields, tagged record extensions (TREs), data
+extension segments (DESs) and profile policy to its caller. The MATLAB
+toolbox supplies that layer when the library runs through the reader MEX.
+
+\subsection{What to pass}
+\begin{tabularx}{\linewidth}{@{}P{0.92in} Y Y@{}}
+\toprule
+\thd{Format}&\thd{Input and description}&\thd{Output contract}\\
+\midrule
+NC & Complete padded blocks and a \code{Layout}. &
+\code{plan_nc} gives the significant image shape.\\
+C5, M5 & Predictive JPEG frames, a \code{Layout} and a validated
+\code{JPEGIndex}. Include any leading mask bytes. &
+\code{plan_jpeg} gives the requested output shape.\\
+C8 & A raw JPEG2000 codestream per image. Interpret the NITF profile
+before calling the library. &
+\code{plan_wavelet} gives the full source shape, even for a region.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{The call sequence}
+\begin{enumerate}
+\item Extract exactly the image data field. Exclude the NITF image
+subheader and every adjacent segment. Determine the legal encoding from
+the metadata. Check the dataset's sample and byte budgets.
+\item Plan against the input that will be decoded. Resolve any requested
+window. The plan checks arithmetic before you reserve result storage.
+\item Allocate the exact number of bytes for the output shape. Keep
+inputs and directories alive, unchanged and separate from every output.
+\item Call the decoder. Use the results only after it returns normally.
+\end{enumerate}
+\callout{Two distinct native interfaces}{The standalone reader decodes
+NC, predictive JPEG and JPEG2000. The separate OpenJPEG MEX also encodes
+NPJE and EPJE. NFX exposes that encoder through MATLAB. The C++ reader
+header exports no writer, encoder or container parser.}
+
+\folio{Decode a first block}{This example has two rows, three columns,
+one band and one frame. Four samples fit in a block. The last column of
+the right block is storage padding.}
+\begin{cpp}
+#include <nfx/reader.hpp>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+std::vector<std::uint8_t> first_image() {
+    // Row-major blocks, left block first.
+    const std::uint8_t wire[] = {1, 2, 4, 5, 3, 0, 6, 0};
+    const nfx::Bytes bytes{wire, sizeof wire};
+    const nfx::Layout h{2, 3, 1, 1, 2, 2, 8, 'B'};
+    const auto shape = nfx::plan_nc(bytes, h, 6);
+
+    std::vector<std::uint8_t> dst(shape.samples());
+    nfx::decode_nc(bytes, h, 6, {dst.data(), shape.bytes()});
+    return dst; // {1, 4, 2, 5, 3, 6}
+}
+\end{cpp}
+
+\begin{center}
+\begin{tikzpicture}[x=0.54in,y=0.40in,font=\sffamily\small]
+\node[anchor=west,text=Lagoon] at (-.5,1.55) {Stored blocks};
+\node[anchor=west,text=Lagoon] at (5.25,1.55) {Result by column};
+\foreach \x/\y/\v in {0/0/1,1/0/2,0/1/4,1/1/5,2.25/0/3,2.25/1/6,3.25/0/0,3.25/1/0}{
+ \fill[Pale] (\x-.46,.95-\y) rectangle ++(.92,-.92);
+ \node at (\x,.49-\y) {\v};}
+\draw[Amber,line width=1.2pt] (2.79,.95) rectangle (3.71,-.97);
+\draw[->,Lagoon,line width=1pt] (4.04,0) -- (4.98,0);
+\foreach \x/\v in {0/1,1/4,2/2,3/5,4/3,5/6}{
+ \fill[Deep] (5.25+\x,-.46) rectangle ++(.92,.92);
+ \node[text=white] at (5.71+\x,0) {\v};}
+\end{tikzpicture}
+\end{center}
+The two zero bytes shown in the outlined column do not appear in the
+result. A nonzero sample in that NC padding produces an
+\code{unsupported} error. Decode significant data before computing a
+pixel digest.
+
+\subsection{Read a sample}
+For zero-based row $r$, column $c$, band $b$ and frame $f$, the element
+index in an output with $R$ rows, $C$ columns and $B$ bands is
+\[
+   r + R\bigl(c + C(b + Bf)\bigr).
+\]
+Use the \emph{output} dimensions and coordinates relative to the crop.
+This index addresses elements. A 16-bit result uses two bytes per element
+in host byte order. The NC input uses big-endian 16-bit samples.
+
+\folio{Link a small application}{To try the previous example, create
+a new folder with \code{main.cpp} and \code{CMakeLists.txt}. Point
+\code{NFX_ROOT} at the checkout containing the \code{native} directory.}
+
+\subsection{Complete the source file}
+Copy the includes and \code{first_image} function from the preceding
+page into \code{main.cpp}. Append the following entry point.
+\begin{cpp}
+#include <iostream>
+
+int main() {
+    try {
+        const auto got = first_image();
+        const std::vector<std::uint8_t> want{1, 4, 2, 5, 3, 6};
+        if (got != want) return 1;
+        std::cout << got.size() << " samples verified\n";
+        return 0;
+    } catch (const nfx::Error& e) {
+        std::cerr << e.what() << " at byte " << e.offset << '\n';
+        return 2;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 3;
+    }
+}
+\end{cpp}
+
+\subsection{Link through the CMake target}
+\begin{terminal}
+cmake_minimum_required(VERSION 3.20)
+project(nfx_demo LANGUAGES CXX)
+add_subdirectory("${NFX_ROOT}/native" nfx-build EXCLUDE_FROM_ALL)
+add_executable(demo main.cpp)
+target_link_libraries(demo PRIVATE nfx_reader)
+\end{terminal}
+The target provides the public include directory and C++17 requirement.
+CMake must find both codec development libraries even for an NC-only
+application. Use the five cache entries in the build manual if the
+libraries are outside the normal search path.
+\begin{terminal}
+cmake -S . -B out -DNFX_ROOT=C:/work/NFX -DBUILD_TESTING=OFF
+cmake --build out --config Release --target demo
+.\out\Release\demo.exe
+\end{terminal}
+The final path assumes a Visual Studio multi-configuration generator.
+Expect \code{6 samples verified} and exit code zero. As a negative
+control, replace the last zero in \code{wire} with one. Rebuild and
+confirm that the error handler returns two.
+
+\folio{Describe and bound the buffers}{All sizes and indices in the C++
+interface use \code{std::size_t} unless a type is shown explicitly.
+Every function and record in this guide is in namespace \code{nfx}.}
+\subsection{Buffer types}
+\begin{tabularx}{\linewidth}{@{}P{1.72in}Y@{}}
+\toprule
+\thd{Record}&\thd{Fields in aggregate initialization order}\\
+\midrule
+\code{Bytes} & \code{const std::uint8_t* data}, \code{size} in bytes.
+\code{subspan(offset,length)} returns a checked borrowed view.\\
+\code{Output} & \code{void* data}, \code{bytes}. The pointer must be
+writable and suitably aligned. The byte count must equal the planned
+output size exactly.\\
+\code{Layout} & \code{rows}, \code{columns}, \code{bands}, \code{frames},
+\code{block_rows}, \code{block_columns}, \code{precision}, \code{char mode}.
+Use positive resolved block sizes.\\
+\code{Shape} & \code{rows}, \code{columns}, \code{bands}, \code{frames},
+\code{precision}. \code{samples()} counts elements across all planes.
+\code{bytes()} accounts for storage width. \code{validate(out)} checks
+the pointer, byte count and alignment.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Storage rules}
+\begin{itemize}
+\item Use \code{std::uint8_t} for 1--8 bits and \code{std::uint16_t}
+for 9--16 bits in \code{Shape}. The individual codecs accept narrower
+ranges. A 12-bit JPEG sample still needs a 16-bit destination.
+\item \code{max_samples} limits significant result elements across bands
+and frames. A batch shares one limit. Allow separately for input bytes,
+directories, output bytes, worker scratch space and codec allocations.
+\item Never point a destination into an input, another output or a
+directory. The library cannot verify the size of an allocation behind a
+pointer. Keep vectors stable until return, including vectors of job records.
+\end{itemize}
+
+\subsection{Checked arithmetic}
+\code{product(a,b)} and \code{sum(a,b)} throw \code{ErrorCode::limit} on
+overflow. \code{blocks(extent,width)} computes the ceiling of positive
+integer division without forming a potentially overflowing sum. Validate
+signed file fields before converting them to unsigned sizes. A zero sample
+budget is invalid for planning.
+
+\folio{Select a region}{The C++ reader uses zero-based origins plus
+extents. Supply wavelet coordinates in the reduced grid. MATLAB uses
+one-based inclusive endpoints on the original grid.}
+
+\subsection{Coordinate translation}
+A \code{Region} contains \code{row}, \code{column}, \code{rows},
+\code{columns} and \code{reduction}, in that order. An all-zero record
+denotes the full image at level zero. Other regions have positive extents.
+Set $s=2^L$ for level $L$. A MATLAB row interval $[a,b]$ becomes
+\[
+   y=\left\lfloor (a-1)/s\right\rfloor,\qquad
+   h=\left\lfloor (b-1)/s\right\rfloor-y+1.
+\]
+Use the same rule for columns. Adjacent source cells can map to the
+same reduced sample. Mapping the two endpoints separately handles this
+case at tile edges.
+
+\begin{tabularx}{\linewidth}{@{}P{2.75in}Y@{}}
+\toprule
+\thd{MATLAB selection}&\thd{C++ region}\\
+\midrule
+Rows 1--4, columns 3--8, level 0 &
+\code{Region{0,2,4,6,0}}\\
+Rows 3--9, columns 5--12, level 2 &
+\code{Region{0,1,3,2,2}}\\
+Entire 1031 by 2077 image, level 5 &
+\code{Region{0,0,33,65,5}}\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Region methods}
+\code{resolve(source,true)} checks bounds against the JPEG2000 grid,
+where levels 0 through 5 are supported. The default second argument is
+false and permits only level 0. Resolve the default full-image selection
+before calling \code{shape(source)}. The latter substitutes the region's
+dimensions without performing a bounds check.
+\code{overlap(block)} intersects rectangles on the same grid and sets
+\code{reduction} to zero. Check the extents first. A disjoint pair
+returns \code{Region{}}, which as a request would select the full image.
+For a nonempty intersection on a reduced grid, restore the original
+reduction level before passing it to a decoder.
+
+\callout{NC cropping belongs to the caller}{The C++ NC functions decode
+the supplied layout in full. To read a chip, supply each touched padded
+block with its significant dimensions and copy only the intersection.
+The MATLAB reader already performs this scheduling. A partial read makes
+no claims about the unvisited image data.}
+
+\folio{Uncompressed images}{The NC reader accepts one layout and one
+contiguous block sequence. It removes zero padding at the bottom and right.}
+\begin{cpp}
+Shape plan_nc(Bytes input, const Layout& layout,
+              std::size_t max_samples);
+void decode_nc(Bytes input, const Layout& layout,
+               std::size_t max_samples, Output output);
+\end{cpp}
+
+\subsection{Mode and precision}
+\begin{tabularx}{\linewidth}{@{}P{1.25in}P{1.60in}Y@{}}
+\toprule
+\thd{Mode}&\thd{Required shape}&\thd{Interpretation}\\
+\midrule
+\code{'B'} & One frame & One or more bands within each spatial block.\\
+\code{'F'} & Multiple frames, one band & Frame planes within a block.\\
+\code{'T'} & Multiple frames and bands & Band varies before frame within
+each block.\\
+\bottomrule
+\end{tabularx}
+The input precision is 8 or 16. NC requires the exact number of padded
+samples. For block height $H$, block width $W$ and $F$ frames the
+required byte count is
+\[
+  \lceil R/H\rceil\lceil C/W\rceil\,HWBF\,(\mathrm{precision}/8).
+\]
+The input blocks progress from left to right and then down. In each
+block the samples of a plane progress along a row first.
+
+\subsection{A 16-bit destination}
+\begin{cpp}
+std::vector<std::uint16_t> read_nc16(nfx::Bytes input,
+                                     const nfx::Layout& h,
+                                     std::size_t limit) {
+    const auto shape = nfx::plan_nc(input, h, limit);
+    if (shape.precision != 16)
+        throw std::invalid_argument("Expected 16-bit NC");
+    std::vector<std::uint16_t> values(shape.samples());
+    nfx::decode_nc(input, h, limit, {values.data(), shape.bytes()});
+    return values;
+}
+\end{cpp}
+Planning verifies the dimensions, layout, budget and input length.
+Decoding checks the actual edge values. A successful plan alone does
+not verify those samples.
+
+\folio{Predictive lossless JPEG}{The caller describes each SOF3 frame
+with a block directory. C5 holds a sequence of stored frames. M5 can
+also omit blocks and flag pad pixels.}
+\begin{cpp}
+Shape plan_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
+                std::size_t max_samples, Region region = {});
+void decode_jpeg(Bytes input, const Layout& layout, JPEGIndex index,
+                 std::size_t max_samples, Output output,
+                 std::size_t threads = 1, Region region = {});
+\end{cpp}
+\subsection{Construct the directory}
+\begin{enumerate}
+\item Use one frame in \code{Layout}. Select \code{'B'} for a single band
+at 2--16 bits or \code{'P'} for three 8-bit RGB bands. Resolve a zero NITF
+block dimension to the corresponding image extent. The native decoder
+supports block dimensions through 65,500.
+\item Allocate one \code{JPEGBlock} per grid position, in row-major block
+order. The fields are \code{offset}, \code{length}, \code{rows} and
+\code{columns}. Include SOI and EOI in the length. Use stored frame
+dimensions, including any padding. A final edge may use the tight extent.
+\item Set each stored offset from the beginning of \code{input}. The
+first stored frame starts at \code{data_offset}. Stored frames are
+contiguous and the last one ends exactly at the end of the payload.
+For C5 start at zero. For a masked segment account for the entire prefix.
+\item For an omitted M5 block, initialize all four fields to zero. Do
+not remove its entry. Keep block count equal to the entire grid size.
+\end{enumerate}
+\subsection{Supply mask information}
+\code{JPEGIndex} contains a pointer to the directory, its element count,
+\code{data_offset}, the decoded \code{fill} and optional
+\code{const bool* has_pad}. A nonzero mask prefix occupies at least ten
+bytes. The fill must fit the precision. C5 has no prefix and uses zero
+fill. Resolve NITF justification and the BMR/TMR offset bases in the
+container layer. A null flag pointer means no pad checks.
+If supplied, the flag array needs one element per block. A packed
+\code{std::vector<bool>} cannot supply that pointer.
+
+\folio{Read and verify a JPEG chip}{In a masked image, missing blocks
+contribute the declared fill. A pad flag on a stored block requires a
+matching significant pixel. In RGB all three components must match.}
+\begin{cpp}
+std::vector<std::uint16_t> read_chip(
+    nfx::Bytes payload, const nfx::Layout& layout,
+    const std::vector<nfx::JPEGBlock>& directory,
+    std::size_t prefix, std::size_t fill, const bool* pad,
+    nfx::Region area, std::size_t limit) {
+    const nfx::JPEGIndex index{directory.data(), directory.size(),
+                               prefix, fill, pad};
+    const auto out = nfx::plan_jpeg(payload, layout, index, limit, area);
+    if (out.precision <= 8)
+        throw std::invalid_argument("Expected a 16-bit container");
+    std::vector<std::uint16_t> result(out.samples());
+    nfx::decode_jpeg(payload, layout, index, limit,
+                     {result.data(), out.bytes()}, 4, area);
+    return result;
+}
+\end{cpp}
+
+\subsection{What the checks prove}
+The planner checks the complete supplied directory, frame boundaries,
+lengths, SOF3 dimensions and scan headers. The decoder visits stored
+blocks intersecting the request. It validates the decoded samples
+against the entropy stream and checks flagged pad pixels within the
+significant portion of each decoded block. Padding flags cannot be
+attached to omitted blocks.
+
+The supported scan uses predictors 1--7, a point transform smaller than
+the precision, and restart intervals aligned to whole stored rows.
+Validate NITF-specific application markers and the mask table before
+building this directory. The standalone API does not parse an NITF
+subheader or return a logical pad mask.
+
+\callout{Full validation requires a full read}{A crop can succeed while
+an untouched frame contains bad entropy. The MATLAB interface can also
+pass a compact block directory containing only selected blocks. Preserve
+original offsets separately if you need file-level diagnostics.}
+
+\folio{JPEG2000 and batches}{One request can decode multiple C8 image
+fields under a shared sample limit and thread budget. Each operation
+borrows a raw codestream beginning at SOC and ending at EOC.}
+\begin{cpp}
+Shape plan_wavelet(Bytes input, std::size_t max_samples,
+                   Region region = {});
+void decode_wavelets(const WaveletJob* jobs, std::size_t count,
+                     std::size_t max_samples, std::size_t threads);
+\end{cpp}
+\subsection{Size the result from the resolved region}
+\begin{cpp}
+std::vector<std::uint16_t> read_wavelet16(nfx::Bytes raw,
+                                         nfx::Region request,
+                                         std::size_t limit) {
+    const auto source = nfx::plan_wavelet(raw, limit, request);
+    const auto out = request.resolve(source, true).shape(source);
+    if (source.precision != 16)
+        throw std::invalid_argument("Expected a 16-bit codestream");
+    std::vector<std::uint16_t> samples(out.samples());
+    const nfx::WaveletJob job{raw, source,
+                              {samples.data(), out.bytes()}, request};
+    nfx::decode_wavelets(&job, 1, limit, 4);
+    return samples;
+}
+\end{cpp}
+The \code{shape} in each \code{WaveletJob} is the full SIZ shape returned
+by the plan. The \code{output} points to storage for the resolved region.
+For a batch, build an array of jobs and keep all backing allocations alive
+and distinct until completion. Sum the output sample counts with
+\code{nfx::sum} before choosing a limit.
+
+\subsection{Supported codestream geometry}
+Expect unsigned components of equal precision, 8 or 16 bits, with unit
+sampling, zero image and tile origins and 1024-square nominal tiles. A
+complete image has at least 32 rows and columns, at most 65,535 tiles
+and at most 16,384 components. Temporary region streams can contain a
+narrow terminal tile. The planner also checks a minimum length consistent
+with six resolutions and twenty layers. Pass raw codestream bytes.
+A JP2 file wrapper is outside this interface.
+
+\folio{Share a budget across two codestreams}{This example decodes
+two full, unsigned 16-bit C8 images of potentially different sizes.
+The input views borrow memory owned by the caller.}
+
+\begin{cpp}
+#include <array>
+
+using Image16 = std::vector<std::uint16_t>;
+
+std::array<Image16, 2> decode_pair(nfx::Bytes a, nfx::Bytes b,
+                                   std::size_t limit) {
+    const auto left = nfx::plan_wavelet(a, limit);
+    const auto right = nfx::plan_wavelet(b, limit);
+    if (left.precision != 16 || right.precision != 16)
+        throw std::invalid_argument("Expected 16-bit precision");
+
+    const auto total = nfx::sum(left.samples(), right.samples());
+    if (total > limit)
+        throw std::length_error("Pair exceeds sample budget");
+
+    std::array<Image16, 2> images{
+        Image16(left.samples()), Image16(right.samples())};
+    const nfx::WaveletJob jobs[] = {
+        {a, left, {images[0].data(), left.bytes()}},
+        {b, right, {images[1].data(), right.bytes()}}
+    };
+    nfx::decode_wavelets(jobs, 2, limit, 4);
+    return images;
+}
+\end{cpp}
+
+\subsection{Why check the sum before allocating?}
+Both plans can succeed with the same individual limit while their
+combined output exceeds it. For instance, two single-band images of
+5000 by 15000 samples fit a 100-million-sample limit separately. The
+pair requires 150 million samples and 300 million output bytes. A
+smaller request could use two resolved regions or separate calls.
+
+\subsection{Lifetime and failure}
+The arrays are local to the function. No result escapes until the
+whole batch succeeds. The call requests up to four codec workers
+across both images. Do not resize a result vector after
+capturing its data pointer. If the second job fails in the batch call,
+\code{Error.job} identifies it as job two. An earlier exception in
+either individual plan occurs before the batch exists.
+
+\callout{Retain the layout}{Carry the planned shapes alongside the
+two arrays when the caller needs to interpret row, column or band
+positions. An array length alone cannot recover the source dimensions.}
+
+\folio{Failure handling and integration}{A plan can succeed even if later
+entropy decoding fails. Treat a failed operation's destinations as
+unusable, including earlier members of a failed batch.}
+\subsection{Error records}
+\code{nfx::Error} derives from \code{std::runtime_error}. Record
+\code{what()}, \code{code}, \code{offset} and \code{job} together. The
+offset is relative to the submitted byte view when available. Zero is
+also the default. The job is one-based within a failed batch, with zero
+for failures outside a specific member.
+\begin{tabularx}{\linewidth}{@{}P{1.1in}P{1.72in}Y@{}}
+\toprule
+\thd{C++ code}&\thd{Gateway status}&\thd{Response}\\
+\midrule
+\code{invalid}&\code{InvalidInput}&Correct arguments, output storage or
+region bounds.\\
+\code{unsupported}&\code{UnsupportedFeature}&Check mode, precision and
+block limits.\\
+\code{limit}&\code{ResourceLimit}&Recheck arithmetic and requests against
+the available budget.\\
+\code{malformed}&\code{MalformedFile}&Inspect bytes, declared dimensions
+and directory.\\
+\code{codec}&\code{MalformedFile}&Retain the decoder diagnostic and input
+identity.\\
+\bottomrule
+\end{tabularx}
+Your application can also encounter standard exceptions, including
+allocation and thread creation failures. Handle these at the boundary
+that owns the buffers.
+
+\subsection{Threads and determinism}
+Supply a positive worker count. Hardware concurrency caps this budget,
+with a fallback of one. The caller participates in scheduling. C8 jobs
+share a codec worker budget. A multithreaded OpenJPEG pool also has a
+coordinator. Two pools of two workers can thus use six threads including
+the caller. Keep inputs immutable and destinations disjoint. Jobs join
+before return or failure. Use job and offset fields for diagnostics.
+
+\subsection{MATLAB integration}
+Build with \code{buildNativeReader()} and choose \code{Backend="native"}
+on a public read. MATLAB translates selections, constructs directories
+and owns the result arrays. The internal gateway checks a version token.
+Rebuild after changing the interface. A missing or stale gateway is
+different from a file that failed to decode. See the \guide{MATLAB API
+user guide} for fallback selection and the \guide{Native test plan} for
+independent qualification.
+\end{document}

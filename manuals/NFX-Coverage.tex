@@ -1,0 +1,307 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\renewcommand{\NFXtocsize}{\small}
+\begin{document}
+\manual{07}{Unit test coverage}{Unit test\\coverage}
+  {Interpret the unit and integration evidence for the MATLAB package
+   and standalone C++ reader. Reproduce the measurements and find the
+   remaining verification gaps.}
+  {Reviewers evaluating test adequacy and developers deciding where a
+   new regression case will add the most evidence.}
+  {Scope \enspace Coverage method, test map and optional local measurements}
+
+\section{Read the evidence}
+\lead{There are three separate questions. Was a requirement tested,
+did the selected tests pass and which executable lines did they reach?}
+\subsection{Each number needs a denominator}
+\begin{tabularx}{\linewidth}{@{}P{1.34in}Y@{}}
+\toprule
+\thd{Measure}&\thd{Interpretation}\\
+\midrule
+Test results&One MATLAB result per discovered parameter combination.
+Each CTest result represents an executable containing many assertions.
+Do not add them together.\\
+Line coverage&Number of distinct measured product lines with at least
+one recorded hit divided by all distinct measured product lines for that
+language. Count a line once across overloads, classes and processes.\\
+Requirements&The requirements volume maps each ID to test-plan cases.
+A test can verify several conditions. A high hit rate cannot replace
+an explicit test of a required outcome.\\
+External files&Successful comparisons, expected failures and cases that
+could not be run are separate outcomes. A negative control is evidence
+for rejection behavior.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Review order}
+\begin{enumerate}
+\item Verify that the revision, environment and switches match the
+decision under review. An enabled tag and an installed dependency
+can affect which paths execute.
+\item Inspect failures, incomplete results and missing groups before
+using a coverage percentage. Investigate changes in the measured file set.
+\item Follow the test map to the scenario, then inspect the uncovered
+ranges in the source reports. Add an assertion that would fail for the
+specific incorrect outcome.
+\end{enumerate}
+\callout{Reading this edition}{The standard build works without local
+test data. A measured build includes summaries and per-file tables
+computed from two local XML reports. A dated report documents its own
+execution. It does not qualify another source revision.}
+
+\folio{Reproduce the measurements}{Use separate runs for functional
+coverage and optimized performance. Record the source state before each
+run and preserve the full log.}
+\subsection{MATLAB}
+Run the accelerated suite with the executable and independent corpus
+from the MATLAB test plan. Keep both MEX adapters available.
+\begin{matlab}
+% Include the manuals folder in the MATLAB search path.
+results = runManualCoverage(OpenJPEG=encoder, ...
+    OpenJPEGMex=true, NativeReader=true, ...
+    Corpus=manifest, LargeData=true);
+assertSuccess(results)
+disp([sum([results.Passed]), sum([results.Failed]), ...
+    sum([results.Incomplete])])
+\end{matlab}
+The coverage plugin targets \code{src/+nfx} including subfolders. It
+writes \code{coverage/nfx/cobertura.xml} and a browsable HTML report
+under \code{coverage/nfx/html}. The runner, examples, test generators,
+test classes, build scripts and C++ code are outside this MATLAB
+denominator. The helper calls \code{runTests(Coverage=true)} with
+the requested groups. It writes a local \code{execution.json} with
+the MATLAB version, options, XML digest, optional manifest digest and
+passing count per class. A bare \code{runTests} coverage run does not
+refresh this record. Keep the two files together.
+
+\subsection{Standalone C++}
+\begin{terminal}
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Coverage
+python manuals/build.py --coverage
+\end{terminal}
+The standalone helper runs CTest and collects coverage for the three
+executables. The merged file is \code{coverage/native/cobertura.xml}.
+The helper binds the merged report to \code{ctest.xml} in a local
+\code{execution.json}. The builder selects product sources and headers under
+\code{native/src} and \code{native/include}. It excludes test code,
+external libraries, gateway code and compiler-generated paths outside
+these folders.
+
+\subsection{Line normalization}
+The builder reads direct class line records. It uses the maximum hit
+count for the same relative path and line across all reporting classes
+or executables. Method-level duplicates do not contribute to the
+denominator. A hit count greater than zero marks the line covered. File
+and group percentages are derived from integer counts, never by averaging
+individual percentages. The tables round to one decimal place.
+
+\folio{Compare a source-only run}{Use a second clean checkout of the same
+revision in a fresh MATLAB process. Add its \code{src} and \code{manuals}
+folders and make that checkout the current directory.}
+Supply the same external manifest path in both processes or omit the
+corpus option in both. Select large-data cases on a machine with
+sufficient space. The source-only run deliberately excludes tests that
+require the optional encoders or reader gateway.
+\begin{matlab}
+% Work in the source-only checkout.
+basic = runManualCoverage(SourceOnly=true, OpenJPEG='', ...
+    Corpus=manifest, LargeData=true);
+assertSuccess(basic)
+\end{matlab}
+The source-only check requires both MEX names to be absent before and
+after testing. It also checks the resolved path of \code{nfx.File}.
+The output remains under that checkout's \code{coverage/nfx} directory.
+Build the manuals in the primary checkout. Point the last argument to
+the source-only report folder, keeping both report pairs intact.
+\begin{terminal}
+$source = 'C:\work\NFX-source\coverage\nfx'
+python manuals/build.py --coverage --source-coverage $source
+\end{terminal}
+The optional comparison requires both execution records. The builder
+matches the source sets and manifest digests and checks that the same
+lines were measured. The combined percentage counts distinct lines
+reached by either selection. It excludes the native C++ instrumentation.
+
+\subsection{What the digests cover}
+The MATLAB helper checks the \code{.m} sources in the package, MATLAB
+tests, performance tests, Coder probes and examples. It also checks
+the six root test, Coder and benchmarking entry points. The standalone
+record covers \code{native/CMakeLists.txt} and the core, header and
+test files. The checks use the actual file bytes. Different line endings
+require a new measurement. Keep gateway binaries, third-party libraries,
+toolchain versions and producer identities in the run log separately.
+
+\callout{Stale results}{A matching execution record binds test counts to
+a specific XML file and set of sources. Regenerate the pair if any of
+these inputs change. XML alone supports line counts only. It cannot
+establish a passing test run or verify the source revision.}
+
+\folio{Map behavior to tests}{Look under \code{tests/nfx} for each
+MATLAB class below. The plans give step-by-step procedures and acceptance
+criteria. This map emphasizes the assertions that matter beyond line hits.}
+\begin{tabularx}{\linewidth}{@{}P{1.16in}Y Y@{}}
+\toprule
+\thd{Area}&\thd{Representative tests}&\thd{Failure caught}\\
+\midrule
+Container&HeaderTest, LayoutTest, WriterTest, FileSystemTest,
+SegmentCountTest&Wrong directory, offsets, lengths, output ordering
+or destination handling.\\
+Imagery&ABPPTest, ImageBandFieldsTest, StorageShapeTest,
+NativePixelReaderTest&Storage conversion, incorrect significance,
+axis permutation and pad leakage.\\
+Records&TREInspectionTest, ReaderMetadataTest, PublishedTRETest,
+UnknownTRETest&Stale identity, dropped unknown data, lossy fields or
+a malformed known record accepted as opaque.\\
+Binary fields&AdditionalTRETest, SpectralTRETest,
+PublishedTREBoundaryTest&Incorrect conditional groups, binary byte
+order, bit mask or repeated counts.\\
+Sensor&SensorContinuationTest, SensorSeriesReadTest,
+SensorVelocityCompatibilityTest&Lost samples, duplicated series,
+changed time order or overbroad exemption.\\
+Geometry&RSMFileTest, RSMSetTest, GLASFileTest, SensorDESReadTest,
+SNIPProfileTest&Incomplete associations, invalid model domains,
+stale typed proof or unsupported profile acceptance.\\
+Motion&MIECollectionTest, CollectionContextTest,
+CollectionManifestReadTest&Wrong membership, list splitting, frame
+context or interpretation of an unavailable block.\\
+Reader&DeferredReadTest, ImageIndexTest, ImageRegionTest,
+ReaderScaleTest, ReaderRobustnessTest&Unexpected decoding, stale
+source, off-by-one ranges, offset truncation or partial updates.\\
+Transfer&DeferredWriteTest, CollectionReadTest,
+CompressedCollectionTest&Invalid copy eligibility, changed stored bytes,
+wrong frame or early publication.\\
+Codecs&LosslessJPEGTest, MaskedJPEGTest, NativeWaveletTest,
+WaveletRegionTest&Wrong predictor, cropped pad, loss of stored bytes
+or reduced-grid mismatch.\\
+\bottomrule
+\end{tabularx}
+Additional coverage comes from independent input generators and
+byte-level readers in \code{tests/interop} and \code{tests/nfx/helpers}.
+A helper can supply an oracle without being part of the instrumented
+product.
+
+\folio{Interpret gaps}{For a low-coverage line, identify the missing
+behavior before deciding whether another execution is worthwhile.}
+\subsection{Standalone and gateway boundaries}
+\begin{tabularx}{\linewidth}{@{}P{1.46in}Y@{}}
+\toprule
+\thd{Evidence}&\thd{Coverage and remaining gaps}\\
+\midrule
+\code{reader_tests}&Exercises checked arithmetic, NC layouts, finite
+caps, failure-before-write and output sentinels. Additional host I/O
+and container syntax belong to the MATLAB suite.\\
+\code{jpeg_tests}&Exercises precision, prediction, masks, restarts,
+crop placement, truncated frames and ordering. Application markers
+and file offset mapping need the container tests.\\
+\code{wavelet_tests}&Exercises tile boundaries, reductions and batch
+budgets. Some callbacks and failure handling depend on codec and host
+behavior. A valid reduced reference still needs an independent decoder.\\
+MEX functional checks&The MATLAB classes exercise gateway signatures,
+public selections and fallback. The standalone line counts omit both
+MEX adapters. No gateway line percentage is inferred.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Risks that require other evidence}
+Memory and worker-start failures can be difficult to reproduce without
+controlled fault injection. Never exhaust a workstation merely to mark
+an allocation branch covered. Inspect the guard, error translation and
+cleanup paths together. Prefer a bounded, reproducible failure double
+when a production change makes that suitable.
+
+A source-only run is required even when accelerated coverage is high.
+Optional accelerators can bypass MATLAB decode paths. Include explicit
+MATLAB routing and verify the same expected result with the gateways
+absent. Validate the R2023b target and MATLAB Coder separately on
+suitable installations. The native MEX build is independent of Coder.
+
+\subsection{Regression rule}
+For each change, identify the affected requirement and source range.
+Add a failing-before, passing-after case or explain why another test
+would repeat an existing assertion. Inspect newly uncovered paths and
+report any measurement exclusions. No universal percentage threshold
+can establish format correctness or operational interoperability.
+
+\folio{Where to add a regression}{Prioritize missing behavior by its
+consequence for a reader or writer. The measured edition counts misses
+for these source files using the primary MATLAB report.}
+\subsection{Repeated and conditional metadata}
+\begin{tabularx}{\linewidth}{@{}P{1.22in}Y@{}}
+\toprule
+\thd{Area}&\thd{Useful independent assertion}\\
+\midrule
+SOURCB&Include more than one source with dissimilar polygon,
+magnetic and inset groups. Match the bytes at each transition and
+the placement of the following source. Truncate within a nested
+count and check the first failing field.\\
+SNSPSB&Vary sensor choices independently. Include a polygon with
+several points, then a sensor with different optional content.
+Check the point order and absence of fields from the previous item.\\
+MITOCA&Use components with shared ID width and index type. Switch
+the volume composite selector and test the coordinate fields that
+appear only with that selector. A mixed-width set must fail.\\
+Owner access&Exercise a permitted file, text or image accessor both
+with and without the selected tag. Check attachment ID, occurrence
+and failure flag independently.\\
+Display&Separate a malformed-payload diagnostic from a valid typed
+lookup. A branch that prints a failure may be unreachable through a
+validated attachment. Check the owner's admission rule first.\\
+Host input&Trace the public entry point to the active metadata and
+range loaders. A whole-file helper with no callers needs a usage
+review before adding tests solely for coverage.\\
+\bottomrule
+\end{tabularx}
+
+\IfFileExists{nfxwatch.tex}{\input{nfxwatch.tex}}{%
+\subsection{Record a planned test}
+Capture the requirement ID, exact group selectors and counts, an
+independently computed byte span and the expected failure mode.
+Exercise a successful decode and at least one invalid neighbor for
+each new structural combination.}
+
+\InputIfFileExists{nfxexecution.tex}{}{}
+\InputIfFileExists{nfxsource.tex}{}{}
+\InputIfFileExists{nfxnative.tex}{}{}
+\folio{Measured scope}{These results refer to instrumented product
+source lines. The run records and line reports remain local.}
+\IfFileExists{nfxmetrics.tex}{%
+  \input{nfxmetrics.tex}
+  \smallskip
+  \callout{Report clocks}{XML timestamps use the producer's numeric
+  time field rendered as Unix seconds. MATLAB can write the local wall
+  clock into that field. Use the run log to order events across tools.
+  The file tables include every measured product file.}
+  \input{nfxlines.tex}
+  \subsection{Interpret the remaining native ranges}
+  \begin{itemize}
+  \item In \code{jpeg.cpp} and \code{jpeg_validation.hpp}, a directory
+  or scan check can reject input before the later header check. Locate
+  the first failing predicate and retain a control that reaches it.
+  \item In \code{parallel.hpp}, worker creation can fail after earlier
+  threads have started. Verify that running workers stop and join
+  before a resource error reaches the caller.
+  \item In \code{wavelet.cpp}, distinguish the optional stream skip
+  callback from ordinary reads and seeks. Check allocation failures,
+  codec worker setup and translation to a one-based job number.
+  \end{itemize}
+  Line instrumentation can count a closing brace or exception epilogue.
+  Inspect the source around an uncovered range before assigning a
+  defect or adding a failure injection point. A complete count of
+  line hits would still leave branch and path coverage unresolved.
+}{%
+  \callout{No measurements in this edition}{Build with
+    \code{python manuals/build.py --coverage} after both local Cobertura
+    reports have been generated. No line rate is implied by their absence.}
+  \subsection{Attach the execution record}
+  For a measured review, retain the commit, dependency versions, CLI and
+  gateway paths, selected options, pass and failure counts, corpus
+  identity, instrumentation mode and issue dispositions beside the two
+  XML files. Preserve any test result archive needed for future comparison.
+  \subsection{Read the file tables}
+  Compare absolute missed-line counts first, then proportions. Separate
+  large partially tested modules from small helpers that contain a
+  single difficult-to-trigger diagnostic. Investigate missing files
+  separately from files with zero recorded hits.
+}
+\end{document}

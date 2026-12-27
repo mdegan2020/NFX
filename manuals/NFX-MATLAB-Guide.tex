@@ -1,0 +1,1065 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\renewcommand{\NFXtocsize}{\small}
+\begin{document}
+\manual{02}{MATLAB API user guide}{MATLAB API\\user guide}
+  {Create and inspect a NITF 2.1 file, read only the samples you need,
+   edit typed metadata and write a checked result.}
+  {MATLAB users working with still imagery, motion collections, sensor
+   models and tagged record extensions.}
+  {Scope \enspace Public MATLAB objects, workflows and source-derived API inventory}
+
+\section{Start with an existing file}
+\lead{Use the MATLAB path manager to add the checkout's \code{src}
+directory. The folder immediately below it is \code{+nfx}.}
+\begin{matlab}
+pathIn = 'capture.ntf';
+[file, ok, status] = nfx.File.read(pathIn);
+if ~ok
+    fprintf('%s at byte %g. %s\n', status.code, ...
+        status.offset, status.message)
+    return
+end
+disp(file.header)
+disp(file.images)
+\end{matlab}
+The default read skips image payloads. It returns the supported file
+and segment headers, tagged records, text and data extensions. Inspecting
+the image summaries leaves samples deferred. A text-only file can
+legitimately have no images.
+
+\subsection{Choose the operation by what should remain in memory}
+\begin{tabularx}{\linewidth}{@{}P{2.10in}Y@{}}
+\toprule
+\thd{Goal}&\thd{Call for an existing file value}\\
+\midrule
+Check the first header&\code{h = file.images(1).header;}\\
+Get a temporary array&\code{a = file.images(1).data;}\\
+Keep a loaded segment separately&\code{[im,ok,s] = file.images(1).read();}\\
+Keep selected images in the file&\code{[file,ok,s] = file.readSegment([1 2]);}\\
+Keep all images&\code{[file,ok,s] = file.readAll();}\\
+Read a chip&\code{[a,ok,s] = file.images(1).readRegion(}%
+  \code{Rows=[1 8], Columns=[1 8]);}\\
+\bottomrule
+\end{tabularx}
+
+\callout{Always inspect success}{Use the three-output form for a useful
+diagnostic, especially with a file you did not write. A failed initial
+read returns a default file. Accessing \code{.data} on a failed deferred
+read raises \code{nfx:ReadPixels}. Use the explicit methods when failure
+must be handled without an exception.}
+
+\folio{Create a file and verify the result}{The following example uses
+synthetic data. Run it from a directory where you can create a new file.
+Keep the variables for the subsequent editing examples.}
+\begin{matlab}
+pixels = reshape(uint16(0:3071), 48, 64);
+fh = nfx.FileHeader(ostaid='NFXDEMO', fsclas='U', ...
+    fdt='20261215120100', ftitle='Synthetic example');
+ih = nfx.ImageHeader(iid1='PLANE1', isclas='U', ...
+    idatim='20261215120000', irep='MONO', icat='VIS');
+image = nfx.ImageSegment(pixels, header=ih);
+image.header.icom = 'Synthetic monochrome example';
+file = nfx.File(header=fh) + image;
+
+report = file.validate();
+assert(report.valid)
+pathIn = [tempname '.ntf'];
+file.write(pathIn);
+
+[copy, ok, s] = nfx.File.read(pathIn);
+assert(ok && ~copy.images(1).pixelsLoaded, '%s', s.message)
+[loaded, ok, s] = copy.readAll();
+assert(ok && s.pixels_complete, '%s', s.message)
+assert(isequal(loaded.images(1).data, pixels))
+\end{matlab}
+Dates in this example use UTC digits for year through second. The
+classification fields explicitly declare unclassified material. The
+largest value, 3071, requires 12 significant bits. The native
+\code{uint16} storage still occupies 16 bits. The default block is
+larger than this illustration, so the wire data includes zero padding.
+
+\subsection{Add another image}
+\begin{matlab}
+second = image;
+second.header.iid1 = 'PLANE2';
+second.data = flipud(pixels);
+second.header.icom = char('Synthetic second plane', 'Rows reversed');
+pair = file + second;
+assert(pair.validate().valid)
+disp(pair.header.li)
+\end{matlab}
+Each value retains its own header and comments. The file derives
+directory counts, header and data lengths, attachment levels where
+automatic, and the complexity needed by the resulting product.
+
+\folio{Preserve the intended pixel representation}{Supply dense real
+\code{uint8} or \code{uint16} samples in MATLAB order. A numeric double
+array is not an implicit request for quantization.}
+\subsection{Axes and storage}
+\begin{tabularx}{\linewidth}{@{}P{1.12in}Y@{}}
+\toprule
+\thd{Axis}&\thd{Interpretation}\\
+\midrule
+1, 2&Rows then columns. \code{size(data,1:2)} gives the significant extent.\\
+3&Bands. MONO uses one. RGB uses three in red, green, blue order.
+Set the MULTI band metadata for the spectral product you are creating.\\
+4&Frames in a supported temporal block. A normal still image has one.
+MATLAB may suppress trailing singleton dimensions in displayed sizes.\\
+\bottomrule
+\end{tabularx}
+Use \code{number_bands} and \code{number_frames} to inspect a deferred
+image without requesting \code{data}. Read \code{header.nrows} and
+\code{header.ncols} for its significant dimensions. \code{nppbh} and
+\code{nppbv} specify block width and height. Partial NC blocks are
+zero-padded for storage.
+
+\subsection{Actual bits per pixel}
+Right-justified automatic \code{abpp} is the width required by the
+largest value across all bands and frames. An ordinary zero image
+needs one bit. Specialized quality and cloud images can require a
+larger minimum. Supply an acquisition width explicitly if it exceeds
+the observed range. Use \code{NaN} to restore automatic selection.
+\begin{matlab}
+image.header.abpp = 14;
+assert(image.header.nbpp == 16)
+image.header.abpp = NaN;
+assert(image.header.abpp == 12)
+\end{matlab}
+With \code{pjust='L'}, automatic selection uses the full storage width.
+An explicit smaller width requires zero low-order padding bits. NFX
+does not shift samples to make a declaration fit. Pixel replacement
+refreshes the statistics that determine automatic precision.
+
+\subsection{Comment rows}
+Use a character matrix for multiple comments, one row per entry, up to
+nine entries with at most 80 characters each. Short rows are padded
+for serialization. The zero-row and one-row cases are distinct. Two
+images in one file can have different comment counts.
+
+\folio{Read selectively}{Request the smallest retained set that suits
+the next computation. File and image instances are value objects.}
+\begin{matlab}
+pathPair = [tempname '.ntf'];
+pair.write(pathPair);
+[f, ok, s] = nfx.File.read(pathPair, readSegment=2);
+assert(ok, '%s', s.message)
+assert(isequal([f.images.pixelsLoaded], [false true]))
+
+temporary = f.images(1).data;
+assert(~f.images(1).pixelsLoaded)
+[retained, ok, s] = f.readSegment(1);
+assert(ok && s.pixels_complete, '%s', s.message)
+assert(isequal(retained.images(1).data, temporary))
+\end{matlab}
+Specify a row vector of distinct one-based indices. Selection controls
+which payloads load, leaving the file's original image order unchanged.
+Use \code{readAll=true} instead of \code{readSegment} to retrieve the
+whole file at the initial read. Combining the two is invalid.
+
+\subsection{Replacement versus retention}
+A deferred \code{.data} access can load the same image again on a later
+call. Use \code{read()} or \code{readSegment()} to retain an unchanged
+compressed snapshot. Assigning pixels to an image replaces its pixel
+content. Even a numerically identical assignment can clear compressed
+data and derived codec metadata. Recompress explicitly if needed.
+\begin{matlab}
+edited = retained.images(1);
+edited.data = fliplr(edited.data);
+edited.header.icom = 'Columns reversed';
+result = retained.replaceImage(1, edited);
+assert(isequal(result.images(2).data, retained.images(2).data))
+\end{matlab}
+Revisit any spatial metadata and provenance affected by a pixel edit.
+An array operation cannot automatically update a supplied sensor model.
+
+\subsection{Source lifetime}
+Keep the original path stable while any image is deferred. NFX retains
+source identity, header bytes and offsets, then closes the file. A later
+read checks length, modification time and headers. These checks do not
+authenticate the entire payload. After replacing the source, read its
+metadata again. A previously loaded copy remains usable independently.
+
+\folio{Read regions and overviews}{Request source coordinates using
+one-based inclusive endpoints. A chip is an independent pixel array.
+The image and its parent file keep their previous loading state.}
+\begin{matlab}
+[chip, ok, s] = f.images(1).readRegion( ...
+    Rows=[8 23], Columns=[17 32], MaxPixels=256);
+assert(ok, '%s', s.message)
+assert(isequal(chip, pixels(8:23, 17:32)))
+\end{matlab}
+Omitting a range selects the whole axis. The result includes every band
+and defaults to all frames. Select one frame with \code{Frame=k}.
+For an NC motion block, only that frame's planes are read in each
+intersecting block. A one-pixel request can still need a complete
+stored block, a directory scan or a full tile part.
+
+\subsection{JPEG2000 resolution levels}
+For C8 use \code{Reduction=L} with $L$ from 0 through 5. Level zero
+is full resolution. Each endpoint becomes
+$\lceil\mathrm{coordinate}/2^L\rceil$. A 5000 by 15000 plane at
+level 3 therefore produces 625 by 1875 samples. A reduced image uses
+the codec's resolution grid. It is different from selecting every
+eighth decoded sample.
+\begin{matlab}
+% Apply to a deferred C8 image named wave.
+[overview, ok, s] = wave.readRegion(Reduction=3);
+if ~ok, disp(s), end
+\end{matlab}
+
+\subsection{What partial reading verifies}
+\begin{itemize}
+\item NC reads intersecting blocks and checks stored edge padding.
+\item C5 and M5 read selected frames. A sequential layout can require
+a scan through earlier blocks. A mask directory allows direct access.
+\item C8 reads required headers and tile parts, checking the selected
+layout. Entirely untouched compressed data can still be corrupt.
+\end{itemize}
+Use a checked full read when all samples must be verified. Use an
+ordinary array slice on a retained image for repeated level-zero access.
+For repeated small chips on large deferred images see the indexing
+section.
+
+\folio{Prepare repeated reads}{Index construction is an explicit
+tradeoff between up-front scanning and later region access.}
+\begin{matlab}
+% Use the two-image path from the selective read example.
+[fresh, ok, s] = nfx.File.read(pathPair);
+assert(ok, '%s', s.message)
+[ready, ok, s] = fresh.indexImages([1 2]);
+assert(ok && all([ready.images.isIndexed]), '%s', s.message)
+assert(~any([ready.images.pixelsLoaded]))
+assert(~any([fresh.images.isIndexed]))
+
+[part, ok, s] = ready.images(1).readRegion( ...
+    Rows=[1 8], Columns=[1 8]);
+assert(ok && isequal(part, pixels(1:8, 1:8)), '%s', s.message)
+\end{matlab}
+For a single segment use \code{[im,ok,s] = im.index()}. Omit the
+indices on \code{indexImages()} to prepare every deferred image.
+To prepare during the initial read use \code{IndexImages=true}.
+With \code{readSegment}, indexing applies to the remaining images.
+Loading or replacing pixels discards their index.
+
+\subsection{What preparation saves}
+\begin{tabularx}{\linewidth}{@{}P{1.27in}Y@{}}
+\toprule
+\thd{Storage}&\thd{Work performed once}\\
+\midrule
+NC&The block grid gives offsets by arithmetic. No payload table is needed.\\
+C5 and sequential M5&Walk the JPEG frames. Retain positions and
+lengths so a late chip can skip earlier frames.\\
+M5 with BMR&Read the mask, check offsets and the first stored
+APP6. Decode selected blocks only when requested.\\
+NPJE and EPJE&Check the main header, tile lengths and end marker.
+Retain a reusable prefix and the physical tile-part positions.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Count the initial scan}
+The initial \code{MaxBytes} includes metadata, requested full payloads
+and index preparation. Later indexing budgets charge the inspected
+payload bytes. An index keeps no live handle and does not verify
+unvisited samples. Source identity checks still apply. Compare total
+time, including preparation, for the expected number and location of
+requests. One early chip often needs no index.
+
+\folio{Inspect attached records}{Use the owner method named for the TRE
+to obtain an editable, independently decoded MATLAB value.}
+\begin{matlab}
+rpc = nfx.RPC00B(line_off=2, samp_off=3, lat_off=0, ...
+    long_off=0, height_off=0, line_scale=2, samp_scale=3, ...
+    lat_scale=1, long_scale=1, height_scale=100, ...
+    line_num_coeff=[0 0 1 zeros(1, 17)], ...
+    line_den_coeff=[1 zeros(1, 19)], ...
+    samp_num_coeff=[0 1 zeros(1, 18)], ...
+    samp_den_coeff=[1 zeros(1, 19)]);
+attached = image + rpc + nfx.FREESA(4) + nfx.FREESA(9);
+[model, found, s] = attached.RPC00B();
+assert(found, '%s', s.message)
+disp(attached.tre(1))
+for k = 1:attached.treCount('FREESA')
+    space = attached.FREESA(k);
+    disp(space.count)
+end
+\end{matlab}
+The example coefficients are synthetic. Each of the four groups has
+twenty values. No camera model is fitted from imagery.
+
+\subsection{Occurrence, attachment ID and physical position}
+\code{image.SENSRB} selects the first directly attached logical sensor.
+\code{image.SENSRB(2)} selects the second surviving attachment of that
+type. A missing selection yields a new default scalar and \code{ok=false}.
+Check the flag before using any fields. To select a stable ID, use
+\code{ID=...} on the typed method.
+\begin{matlab}
+id = attached.tre_ids(1);
+[model, found] = attached.RPC00B(ID=id);
+assert(found)
+model.height_off = 15;
+updated = attached.removeTRE(id) + model;
+assert(updated.RPC00B().height_off == 15)
+\end{matlab}
+Removal and reattachment put a new snapshot at the end with a new ID.
+IDs belong to the in-memory owner. They are not serialized on the wire.
+Use \code{replaceImage} to install an edited segment in a file.
+
+\folio{Raw records and unknown content}{A logical attachment can occupy
+more than one physical record. Inspect either level without changing it.}
+\begin{matlab}
+[view, found, s] = attached.tre(1);
+assert(found, '%s', s.message)
+disp(view.tag)
+disp(view.physical_count)
+records = view.records;
+[decoded, ok, s] = nfx.RPC00B.deserialize(records(1).payload);
+assert(ok, '%s', s.message)
+\end{matlab}
+\code{tre(index)} counts logical attachments across types and returns
+an \code{nfx.TRERecord}. Its display decodes a temporary object and
+limits the amount printed. \code{tre_records} exposes the physical
+snapshots, including derived records where applicable. A payload is
+a row of bytes. Different records can have different payload lengths.
+
+\subsection{Preserve a record without a decoder}
+A well-formed unknown tag retains its original tag and bytes, including
+inside a supported wrapper or overflow area. The returned
+\code{metadata_complete} flag is false. An ordinary write can retain
+that content. The validation report includes an \code{UnknownTRE}
+warning. Requested SNIP enforcement cannot certify incomplete semantics.
+Known records with malformed payloads and bad envelopes still fail.
+
+\begin{matlab}
+% Remove the selected logical record from a separate file value.
+im = fileWithUnknown.images(1);
+[view, found] = im.tre(1);
+if found
+    disp(view)
+    disp(numel(view.records(1).payload))
+    im = im.removeTRE(view.id);
+    cleaned = fileWithUnknown.replaceImage(1, im);
+end
+\end{matlab}
+
+\subsection{Probe an uncertain layout}
+Inspect a copy of the bytes and compare its length and field layout to
+the candidate definition. For example, call
+\code{nfx.RSMIDA.deserialize(payload)} directly on that copy. A
+successful parse establishes compatibility with the tested layout only.
+Keep the original tag and content until there is evidence for a change.
+
+\folio{Engineering matrices and spectral bands}{An ENGRDA attachment
+can carry matrices of different sizes and types. Use a scalar prototype
+to recover the intended MATLAB type and matrix orientation.}
+\begin{matlab}
+values = single([280 281; 282 283]);
+entries = nfx.ENGRDA.entry('Temperature', values, 'K');
+entries(2) = nfx.ENGRDA.entry('Status', uint8([1 0]));
+tagged = image + nfx.ENGRDA(resrc='Sensor A', redata=entries);
+[engineering, ok, s] = tagged.ENGRDA();
+assert(ok, '%s', s.message)
+[back, ok, s] = nfx.ENGRDA.values( ...
+    engineering.redata(1), single(0));
+assert(ok && isequal(back, values), '%s', s.message)
+\end{matlab}
+Each entry carries a type, byte width, rows, columns, units and a row
+of big-endian bytes in row-major order. Inspect \code{engtyp} and
+\code{engdts} before choosing a prototype. A mismatch returns an empty
+matrix and \code{ok=false}.
+
+\begin{tabularx}{\linewidth}{@{}P{1.03in}P{1.12in}Y@{}}
+\toprule
+\thd{Type}&\thd{Bytes}&\thd{Prototype examples}\\
+\midrule
+A&1&\code{' '} for character data\\
+I or S&1, 2, 4, 8&\code{uint16(0)} or \code{int32(0)} for unsigned or signed values\\
+R&4, 8&\code{single(0)} or \code{double(0)}\\
+C&8&\code{complex(single(0),single(1))}. The one-digit width cannot
+represent a complex double.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Let BANDSB derive its presence mask}
+\begin{matlab}
+bands = [nfx.SpectralBand(bandid='B1', cwave=.45, fwhm=.05) ...
+         nfx.SpectralBand(bandid='B2', cwave=.65, fwhm=.05)];
+spectral = nfx.BANDSB(band=bands, wave_length_unit='U');
+assert(spectral.validate().valid)
+mask = uint32(spectral.existence_mask);
+assert(all(bitget(mask, [29 25 24])))
+\end{matlab}
+The three MATLAB bit positions here indicate a band label, center
+wavelength and full width at half maximum. Supply the same optional
+groups for every band, in image order. Each auxiliary band parameter
+has one value per band. A cube parameter has one value overall.
+Binary32 metadata can round during serialization. The stored image
+samples keep their original type.
+
+\folio{Sensor metadata and continuations}{SENSRB uses optional modules
+and ordered sample groups. Supply physical quantities and timing from
+the acquisition record. The examples below are synthetic.}
+\begin{matlab}
+sensor = nfx.SENSRB(sensor='TEST SENSOR', ...
+    platform='TEST PLATFORM', operation_domain='Airborne', ...
+    start_date='20260915', end_date='20260915', ...
+    start_time=43200, end_time=43201, reference_time=0, ...
+    latitude_or_x=40, longitude_or_y=-105, altitude_or_z=1000);
+sensor.time_stamped_data = nfx.SENSRB.timeSeries( ...
+    '06a', [0 1], [40 40.001]);
+sensor.uncertainty_data = nfx.SENSRB.uncertainty('06a', 0.5);
+parts = sensor.physicalRecords();
+withSensor = image + sensor;
+[restored, ok, s] = withSensor.SENSRB();
+assert(ok, '%s', s.message)
+\end{matlab}
+
+\subsection{Read large time series}
+Module 12 can span multiple SENSRB instances. Additional physical
+records carry the required reference and position fields plus the
+remaining series. The logical accessor combines fragments of the same
+type in wire order. It preserves duplicate times and does not sort the
+data. Times are relative to \code{start_time}. Six unique types can
+therefore have many physical fragments while remaining six logical
+series.
+
+Use \code{physicalRecords()} when a single payload cannot contain the
+sensor. The single-record \code{payload}, \code{cel} and \code{bytes}
+operations require one instance. Non-time-series content must fit in
+the first. Certain cross-instance uncertainty references or conflicting
+reference positions are rejected. Wrapping a split sensor does not
+increase the allowable wrapper size.
+
+\callout{Level-8 scanner exception}{NFX accepts Pushbroom or Whiskbroom
+at content level 8 with the entire velocity module absent. Partial
+velocity remains invalid. This deviates from STDI-0002 Vol.~1 App.~Z,
+SENSRB 2.3, section Z.5.1.2, Table Z.5.1-1 footnote a (Z-54) and section
+Z.5.10 (Z-96). Document the exception when exchanging such products.}
+
+\folio{Text, DESs and model relationships}{Keep supplied support data
+separate from structural fields that NFX can derive.}
+\begin{matlab}
+th = nfx.TextHeader(textid='TEXT001', tsclas='U', ...
+    txtdt='20261215120000', txtitl='Test notes');
+note = nfx.TextSegment(sprintf('First line\nSecond line'), ...
+    header=th);
+annotated = file + note;
+assert(annotated.validate().valid)
+\end{matlab}
+Standard text accepts printable ASCII, line breaks and form feed.
+Line endings normalize to CR/LF. \code{txtalvl=0} associates text with the
+file. A nonzero level must identify an image. A file may contain only
+text. Inspect \code{file.texts(k).data} to read it.
+
+\subsection{Raw and typed extension segments}
+\code{nfx.DESSegment(bytes,header=dh)} uses a \code{uint8} row and an
+\code{nfx.DESHeader} containing the declared identifier, version,
+classification and any format-specific subheader bytes. Generic
+validation can verify the container and sizes. You remain responsible
+for unchecked format semantics. NFX creates \code{TRE_OVERFLOW} DESs
+automatically. Never insert one manually.
+
+For GLAS/GFM use editable \code{CSATTB}, \code{CSEPHB}, \code{CSSFAB}
+and \code{CSCSDB} descriptors. Attach a descriptor or its verified
+\code{segment()} snapshot. Keep UUIDs, display levels, timing and
+external references consistent. Editing raw bytes or the captured
+header invalidates typed verification. Recreate the snapshot after a
+model change. The attitude convention uses scalar Q4.
+
+\subsection{Geometric and spectral support}
+Use the supplied \code{rsmExample} and \code{glasExample} functions in
+\code{examples} to see complete, internally associated models. RSM
+section numbers, image domain, mapping and covariance companions are
+checked together. An integer chip can require an original-image mapping
+and lineage. For spectral data, align band order, labels, wavelengths,
+processing history and illumination. A valid individual TRE can still
+conflict with its owner or companions.
+
+\folio{Locate imagery and inspect a sensor model}{The following
+examples use the earlier file header and image. Add the checkout's
+\code{examples} folder to use the two model builders.}
+
+\subsection{Declare the coordinate system and footprint}
+\begin{matlab}
+ring = struct('lon', [-105 -105 -104.9 -104.9], ...
+              'lat', [40 40.1 40.1 40], 'height', []);
+located = nfx.File(header=fh) + nfx.GEOPSB() + ...
+    (image + nfx.BNDPLC(ring));
+assert(located.validate().valid)
+\end{matlab}
+The default GEOPSB selects geographic WGS 84 coordinates in degrees.
+BNDPLC takes ordered coordinate vectors. Omit the duplicate closing
+vertex. Clockwise rings add coverage and counterclockwise rings cut
+holes. Supply heights consistently across rings. Supply GEOPSB on the file or on the image, never both. For meter
+coordinates supply PRJPSB as well. NFX checks the coordinate system
+and ring topology at file validation.
+After decoding, newly serialized coordinates may use different decimal
+formatting. Retain the original snapshot when byte identity matters.
+
+\subsection{Match an RSM section to its identification}
+\begin{matlab}
+modelFile = rsmExample();
+[idTag, ok, s] = modelFile.images(1).RSMIDA();
+assert(ok, '%s', s.message)
+[poly, ok, s] = modelFile.images(1).RSMPCA(1);
+assert(ok && strcmp(poly.edition, idTag.edition), '%s', s.message)
+disp([poly.rsn poly.csn])
+\end{matlab}
+Occurrence one selects the first polynomial attachment. For a
+multi-section model check the edition, row and column section fields
+of every candidate. Attachment order alone cannot identify a section.
+
+\subsection{Decode an attitude DES with its subheader}
+\begin{matlab}
+geometry = glasExample();
+raw = geometry.des(1);
+assert(strcmp(raw.header.desid, 'CSATTB'))
+[att, ok, s] = nfx.CSATTB.deserialize(raw.data, raw.header);
+assert(ok && isequal(att.segment().data, raw.data), '%s', s.message)
+disp([att.q1(1) att.q2(1) att.q3(1) att.q4(1)])
+\end{matlab}
+This example places attitude first. In other files identify the DES
+by its identifier and associations. Keep its header with its payload.
+NFX expects normalized samples in time order and preserves timing
+precision. It performs no attitude estimation.
+
+\folio{Attach a quality mask or a cloud grid}{Keep quality flags distinct
+from cloud estimates and the storage mask for M5 compressed imagery.
+Each has a different meaning and encoding.}
+
+\subsection{Create a still PIXQUAL segment}
+\begin{matlab}
+qh = image.header;
+qh.irep = 'NODISPLY';
+qh.icat = 'PIXQUAL';
+flags = nfx.PIXQLA(aisdlvl=1, ...
+    pq_condition=char('Bad', 'Dead', 'Saturated'));
+quality = nfx.ImageSegment(zeros(size(pixels), 'uint8'), ...
+    header=qh) + flags;
+withFlags = nfx.File(header=fh) + image + quality;
+assert(withFlags.validate().valid)
+assert(quality.header.abpp == 3)
+\end{matlab}
+The all-zero mask still reserves three condition bits. \code{aisdlvl}
+names an image display level. Do not assume it equals the segment's
+position in a multi-image file. Use one mask band or match the associated
+band count. The spatial dimensions can match the image or use a supported
+compact row or column. Keep the acquisition and coordinate fields aligned.
+
+NFX supports 2--8 significant bits in \code{uint8} and 9--16 in
+\code{uint16}. For inherited conditions set ABPP explicitly. Packed
+one-bit storage, signed values, lookup tables and temporal PIXQUAL
+imagery are outside this path.
+
+\subsection{Create a small binary cloud grid}
+\begin{matlab}
+ch = ih;
+ch.iid1 = 'CLOUDCOVER';
+ch.icat = 'CLOUD';
+gridInfo = nfx.CSCCGA(ccg_source='PAN', reg_sensor='PAN', ...
+    origin_line=1, origin_sample=1, as_cell_size=1, ...
+    cs_cell_size=1, ccg_max_line=2, ccg_max_sample=2);
+cloud = nfx.ImageSegment(uint8([0 253; 254 255]), ...
+    header=ch) + gridInfo;
+cloudFile = nfx.File(header=fh) + cloud;
+assert(cloudFile.validate().valid)
+\end{matlab}
+The grid has one MONO band with eight significant bits. Blank
+\code{isubcat_text} selects 0 or 255. Use \code{'CLDPCT'} for percentages
+from 0 to 100. Both support 253 for fill and 254 for unknown. Local
+numeric references must point to base images. The example supplies
+a named reference and does not calculate cloud estimates.
+
+\folio{Preserve document bytes}{Document metadata can be structurally
+valid even when a separate application must verify the contents.
+Keep the encoded byte stream with its descriptive metadata.}
+
+\subsection{Store an XMLDCA payload and update its checksum}
+\begin{matlab}
+doc = nfx.XMLDCA(tredata=uint8('<example id="1"/>'));
+doc = doc.updateCRC();
+withDoc = image + doc;
+doc.tredata = uint8('<example id="2"/>');
+doc = doc.updateCRC();
+[original, ok, s] = withDoc.XMLDCA();
+assert(ok && ~isequal(original.tredata, doc.tredata))
+assert(original.validate().valid && doc.validate().valid)
+\end{matlab}
+The example uses ASCII bytes. Preserve the declared encoding for a
+real document. Call \code{updateCRC()} after modifying bytes that
+carry a checksum. The method returns a new value. NFX verifies framing
+and a supplied checksum. XML schema validation belongs to the application.
+
+\subsection{One reason a valid file can be incomplete}
+\begin{matlab}
+% Illustrative envelope only. The empty element is a placeholder.
+sec = nfx.SECURA(fdattim=fh.fdt, secstd='ARH.XML', ...
+    security=uint8('<example/>'));
+envelope = nfx.File(header=fh) + sec + (image + sec);
+checks = envelope.validate();
+assert(checks.valid && ~checks.complete)
+disp({checks.issues.id})
+\end{matlab}
+For SECURA, copied dates and security fields must match the relevant
+header. An image or text attachment requires a file-level counterpart.
+NFX retains the document bytes and reports
+\code{SecurityDocumentUnchecked}. Use the responsible external
+application to validate the actual document, including compressed
+content. Never infer policy approval from a successful container write.
+
+\callout{Other unchecked content}{\code{TREContextUnchecked} can
+indicate unverified external associations or detail bytes. For
+example, CCINFA can preserve XML or compressed detail, and CSEPHA
+alone cannot establish a complete ephemeris series. Check
+\code{status.metadata_complete} and review all warnings.}
+
+\folio{Select a decoder or encoder}{Read and write backends are
+independent. Installing the reader does not install the in-memory encoder.}
+\begin{tabularx}{\linewidth}{@{}P{1.87in}Y@{}}
+\toprule
+\thd{Read request}&\thd{Selection}\\
+\midrule
+\code{Backend="auto"}&Prefer compatible installed acceleration. Use
+MATLAB when appropriate for the format and dimensions.\\
+\code{Backend="matlab"}&Use the MATLAB reader. No NFX MEX is required.\\
+\code{Backend="native"}&Require native support for the requested
+payload. A C8 image can also use the separate compatible OpenJPEG MEX.\\
+\code{JPEG2000Backend}&Override C8 selection. Use \code{"mex"} to
+request the original OpenJPEG adapter explicitly.\\
+\code{Threads}&Native thread request, default four. Use
+\code{JPEG2000Threads} for a C8-specific setting.\\
+\bottomrule
+\end{tabularx}
+Deferred reads inherit the saved preferences. A later explicit generic
+setting overrides its inherited codec-specific setting. Within a call,
+the codec-specific choice takes precedence. A codec error is reported
+without retrying another decoder.
+
+\subsection{Encode a still image}
+\begin{matlab}
+% With buildOpenJPEGMex already completed.
+c8 = image.compress(Backend="mex", Profile="NPJE", Threads=4);
+encodedFile = nfx.File(header=fh) + c8;
+compressedPath = [tempname '.ntf'];
+encodedFile.write(compressedPath);
+[deferred, ok, s] = nfx.File.read(compressedPath);
+assert(ok, '%s', s.message)
+wave = deferred.images(1);
+[overview, ok, s] = wave.readRegion(Reduction=3);
+assert(ok, '%s', s.message)
+\end{matlab}
+For the CLI use \code{image.compress(encoder,Profile="EPJE")}. Both
+paths produce a lossless original codestream with 1024-square tiles,
+six resolutions and twenty layers. Use a single frame at least 32 pixels
+along each axis. Inspect \code{compression.metrics} for encoding costs.
+NFX derives COMRAT and the original J2KLRA. Preserve the original
+snapshot for an unchanged rewrite.
+
+\folio{Choose a JPEG2000 layout}{The Windows encoder accepts one
+right-justified frame with 1024 by 1024 blocks. For C8, ABPP and NBPP
+follow the native component precision, including a 16-bit array whose
+observed maximum would fit in fewer bits.}
+\subsection{Profile choices}
+\begin{tabularx}{\linewidth}{@{}P{1.33in}Y Y@{}}
+\toprule
+\thd{Property}&\thd{NPJE (default)}&\thd{EPJE}\\
+\midrule
+Progression&LRCP, layer first within each tile&RLCP, resolution first
+within each tile\\
+Physical order&One tile part per tile&Six parts per tile, grouped
+across tiles from lowest resolution to highest\\
+Tile lengths&One TLM with implicit indices&Explicit two-byte indices
+and four-byte lengths\\
+Encoder bounds&16,382 tiles and 16,384 bands&65,535 tiles and
+3,276 bands. Packet lengths must also fit a single PLT per part.\\
+\bottomrule
+\end{tabularx}
+These are implementation bounds. A valid NITF length, layer rate or
+profile can limit a product further. Both encodings use zero origins,
+unsigned 8- or 16-bit components, unit sampling, no color transform,
+the reversible 5/3 wavelet and 64-square code blocks. The first 19
+layers target the BPJ2K01.20 Table D-17 rates. The final layer retains
+the lossless result. Measured rates can differ from the targets.
+
+\subsection{Inspect the encoded bytes and check samples}
+\begin{matlab}
+stream = c8.compression.codestream;
+info = nfx.JPEG2000.inspect(stream, 'NPJE');
+assert(info.layers == 20 && info.resolutions == 6)
+restoredPixels = nfx.JPEG2000.decode(stream, Backend="matlab");
+assert(isequal(restoredPixels, pixels))
+plain = c8.uncompress();
+assert(isequal(plain.data, pixels))
+\end{matlab}
+Use the raw codestream without a file wrapper or NITF headers.
+\code{inspect} checks the layout and raises an error for an unsupported
+structure. A successful decode is still needed to check the samples.
+The original J2KLRA is derived, last in the physical record list
+and reserved at ID zero. Drop the encoding with \code{uncompress()}.
+
+\callout{Encoder defaults}{With \code{Backend="auto"}, an executable
+path selects the CLI. Omitting it selects the OpenJPEG MEX. The encoder
+defaults to one thread. It runs at compression time. Writing the image
+uses the saved result.}
+
+\folio{Handle predictive lossless JPEG}{C5 and M5 are read and
+preservation formats. Use the original snapshot to retain the encoded
+data through metadata edits.}
+\subsection{Supported inputs}
+The reader supports monochrome block mode B at 2 through 16 bits and
+RGB pixel-interleaved mode P at 8 bits, within the supported NITF SOF3
+layout. RGB component samples remain separate planes in MATLAB.
+A block wider or taller than 65,500 can require MATLAB. Use automatic
+or MATLAB selection for those supported larger frame dimensions.
+The NITF APP6 declaration, frame dimensions, supported predictors,
+point transforms and row-aligned restarts are checked.
+
+\subsection{Distinguish an omitted cell from a real value}
+\begin{matlab}
+% Apply to an M5 image whose metadata has already been read.
+[frame, ok, s] = masked.read();
+assert(ok, '%s', s.message)
+mask = frame.padMask();
+plane = frame.data(:, :, 1);
+validValues = plane(~mask);
+\end{matlab}
+The mask is logical with one entry per significant pixel. An omitted
+block contributes fill and all of its significant cells are marked.
+A stored block requires the pad flag and the appropriate match with
+the decoded fill value. For RGB all three components must match. A
+pixel equal to the fill in an unflagged block remains real image data.
+For layouts other than M5, the mask is false.
+
+\subsection{After an edit}
+\code{frame.compression.codestream} retains the original compressed
+payload on a loaded segment. Changing pixels clears the snapshot.
+NFX does not generate new predictive JPEG data. Write NC or explicitly
+encode a supported C8 replacement where permitted. Inspect the updated
+header before publishing a derived product.
+
+\callout{Limits of a successful partial read}{A valid mask directory and
+a successfully decoded chip say nothing about entropy in unvisited
+blocks. To validate a complete image request its full samples.}
+
+\folio{Validate and publish}{Use the ordinary validator for the generic
+container. Request the selected product profile explicitly.}
+\begin{matlab}
+report = pair.validate();
+if ~report.valid
+    disp(report.issues)
+    return
+end
+destination = [tempname '.ntf'];
+pair.write(destination);
+\end{matlab}
+The default protects an existing destination. Set \code{Overwrite=true}
+only when replacement is intended. The writer stages output before
+publication. Keep the source accessible until the last deferred image
+has been written.
+
+\subsection{Selected SNIP case}
+The supported case is SNIP 1.2 CN1 airborne nonrectified MSI. Use the
+synthetic example below from the examples folder. Write into a fresh
+directory so the filename rule is explicit.
+\begin{matlab}
+product = snipExample();
+checks = product.validate(SNIP_COMPLIANT=true);
+assert(checks.valid)
+folder = tempname;
+mkdir(folder)
+target = fullfile(folder, [product.header.ftitle '.ntf']);
+product.write(target, SNIP_COMPLIANT=true);
+\end{matlab}
+The image needs supported unclassified sample storage, D or G corners,
+the required acquisition, band, processing and illumination records,
+a citation and an accepted mensuration path. RPC00B alone is insufficient.
+Use complete RSM or supported ECF GLAS/GFM model data and the required
+companions. Supply quick-look pixels, ordering, comments and lineage
+when applicable. The library does not generate a visual summary or
+certify the scientific accuracy of the model.
+
+\subsection{When validation is incomplete}
+An unknown record can leave a structurally valid file with
+\code{complete=false}. Treat the warning as an explicit review item.
+An individual motion file can also require collection context. Obtain
+the bound collection before attempting effective metadata lookup or
+publication. Generic acceptance never implies an optional profile.
+
+\folio{Write deferred imagery}{Choose a validation level by deciding
+whether the input samples need to be checked before publication.}
+\begin{matlab}
+[unloaded, ok, s] = nfx.File.read(pathPair, MaxPixels=48 * 64);
+assert(ok, '%s', s.message)
+unloaded.header.ftitle = 'Reviewed example';
+checkedPath = [tempname '.ntf'];
+copyPath = [tempname '.ntf'];
+unloaded.write(checkedPath);
+unloaded.write(copyPath, PassThrough=true);
+assert(~any([unloaded.images.pixelsLoaded]))
+\end{matlab}
+\subsection{Default full validation}
+The first write loads one deferred image at a time. Each image uses
+its saved decoder, checks original and edited sample constraints,
+and releases temporary samples and codec state after writing.
+An NC grid edit updates the output length. Setting \code{abpp=NaN}
+requests automatic precision. The writer resolves it from decoded
+statistics before final checks. An existing array stays loaded.
+
+\subsection{Explicit structural transfer}
+The second write copies deferred storage in its original order.
+Choose it when the payloads are trusted and the change concerns
+independent metadata. NFX checks NC edge padding, C5 or M5 frame
+structure and masks, or the C8 profile, layer description, tile-part
+sequence, packet lengths and final marker. Loaded images always
+follow the ordinary path. Layout, band interpretation, justification
+or precision changes require full validation.
+\callout{Scope of the copy}{A malformed entropy stream or invalid
+cloud sample may survive structural transfer. This option cannot be
+combined with \code{SNIP_COMPLIANT=true}. An unchanged deferred
+object still reports \code{PixelsDeferred} after either write.}
+
+\subsection{Budget and replacement}
+Use \code{MaxPixels} to limit one decode. Use \code{MaxBytes} for
+the sum of deferred input lengths in a file. Set the advisory level
+with \code{MemoryWarningBytes}. The copy path needs no sample budget. The original sources
+are rechecked before publication. Read fresh metadata after replacing
+a source. Coordinate concurrent writers externally.
+
+\folio{Work with motion collections}{The collection API coordinates
+files, camera sets, layers, intervals and temporal blocks. It leaves
+acquisition-specific processing to your application.}
+\begin{matlab}
+[collection, ok, s] = nfx.MIECollection.read('capture.c0i0.ntf');
+if ~ok
+    disp(s)
+    return
+end
+plan = collection.plan();
+disp({plan.filename})
+\end{matlab}
+A scalar path names a manifest. Use a cell or string vector of explicit
+member paths when no manifest is available. Use \code{{filename}} for
+a one-member cell list. Manifest FILE001, FILE002 and later text
+segments enumerate members relative to its directory. The reader does
+not scan for substitutes. A missing required file is different from a
+declared unavailable block.
+
+\subsection{Construct a collection}
+Start with \code{mieExample} for NC, or \code{compressedCollectionExample}
+for supplied, compressed frames. Provide layer definitions (MIMCSA),
+camera sets (CAMSDA), camera identifiers (MICIDA) and time intervals
+(TMINTA). Add \code{MotionBlock} values. Keep frame timing, association,
+dimensions and precision consistent. Compress single-frame C8 images
+before assembly. For NC temporal units preserve the frame dimension.
+
+\subsection{Inspect and edit}
+Each plan entry has a filename and a bound file. Resolve wrapper
+precedence by calling \code{effectiveTREs} on that file with the
+one-based image and frame indices. A separately read component has
+\code{context_complete=false}. Edit the collection and replan to refresh
+cross-file associations. Changing a bound file directly can invalidate
+its captured context.
+
+\subsection{Publish}
+Call \code{collection.write(folder)} with an existing destination
+directory. The planner derives member names and manifest text. The
+writer checks planned destinations and publishes the manifest last.
+A collection is a set of files. If publication fails, inspect the
+diagnostic and actual directory before retrying. A single-file staging
+guarantee does not make a whole collection one atomic operation.
+
+\folio{Process a collection incrementally}{The default collection read
+loads all available images. Use \code{readAll=false} to defer members
+and manifest quick looks while resolving the collection metadata.}
+\begin{matlab}
+% Add the examples folder for mieExample.
+made = mieExample();
+folder = tempname;
+mkdir(folder)
+paths = made.write(folder);
+[c, ok, s] = nfx.MIECollection.read(paths{end}, readAll=false);
+assert(ok && s.context_complete, '%s', s.message)
+assert(~c.pixelsLoaded)
+
+indices = find([c.blocks.available]);
+for k = indices
+    im = c.blocks(k).image;
+    for j = 1:im.number_frames
+        [frame, ok, s] = im.readRegion(Frame=j);
+        assert(ok, '%s', s.message)
+        % Use frame here. No pixel array is stored back in c.
+    end
+end
+
+first = indices(1);
+[partial, ok, s] = c.readBlock(first);
+assert(ok && partial.blocks(first).image.pixelsLoaded)
+assert(~c.blocks(first).image.pixelsLoaded)
+\end{matlab}
+A block keeps its MTIMSA timing in \code{block.timing}. Use
+\code{c.plan()} to recover the complete member files, including the
+attached timing record and inherited metadata. A quick look is a
+regular image in \code{c.quicklooks}. A missing member is an error.
+A declared unavailable block has no pixels to read.
+
+\subsection{Limits and publication}
+The initial byte limit covers all selected input bytes across all
+members. With imagery deferred, only metadata is charged. Subsequent
+requests inherit the original limits. Override them per block or
+frame as needed. Use \code{partial.write(folderOut)} for full checks
+or add \code{PassThrough=true} for trusted pending imagery. When
+any image remains deferred, allow space for a staged copy of the full
+collection. Input, validation or staging failure leaves the old files
+intact. Final replacement remains per member with the manifest last.
+
+\folio{Resolve frame-specific metadata}{A direct typed lookup inspects
+an owner's attachments. To see which metadata applies to a particular
+frame, ask the planned file to resolve its wrappers.}
+\begin{matlab}
+% Reuse the synthetic RPC00B from the attachment example.
+scoped = nfx.FSYNWA(start_frame_number=2, ...
+    end_frame_number=0) + rpc;
+[wrapper, ok, s] = nfx.FSYNWA.deserialize(scoped.payload());
+assert(ok && isequal(wrapper.RPC00B().payload(), rpc.payload()))
+
+demo = mieExample();
+demo.blocks(1).image = demo.blocks(1).image + wrapper;
+planned = demo.plan();
+k = find([planned.camera_set_index] == 1 & ...
+         [planned.time_interval_index] == 1, 1);
+member = planned(k).file;
+before = member.effectiveTREs(1, 1);
+[after, fileTags] = member.effectiveTREs(1, 2);
+assert(~any(strcmp({before.tag}, 'RPC00B')))
+selected = after(strcmp({after.tag}, 'RPC00B'));
+assert(isscalar(selected) && isequal(selected.payload, rpc.payload()))
+disp({fileTags.tag})
+\end{matlab}
+In this collection the first block maps to image one of the first
+camera set and interval. The RPC begins at frame two. The second
+output contains effective file-header records.
+
+\subsection{Choose a wrapper}
+\begin{tabularx}{\linewidth}{@{}P{0.95in}Y@{}}
+\toprule
+\thd{Tag}&\thd{Selection rule}\\
+\midrule
+FSYNWA&Inclusive one-based frames within a segment. An end of zero
+continues through the last frame.\\
+FASYWA&Exact timestamp interval with an exclusive end. Use 24 dashes
+for an open end. Supported contents are ILLUMB and FREESA.\\
+CONTXA&Explicit indices in a context such as image (\code{IS}) or
+frame (\code{FR}). For example, \code{'1,3-5'} selects four indices.
+Nest contexts to select a camera and temporal block.\\
+\bottomrule
+\end{tabularx}
+Effective records preserve source information, including a zero-based
+byte offset and the source file index. A file index of zero refers to
+the current file. Resolve the whole collection first when records
+can be inherited. Replan after changing any contributing metadata.
+
+\folio{Read options at a glance}{Use name-value arguments on the initial
+read. A pending image retains its decoder choices and limits. Override
+them explicitly on a later request if the work changes.}
+\subsection{Selection and decoding}
+\begin{tabularx}{\linewidth}{@{}P{1.69in}Y@{}}
+\toprule
+\thd{Option}&\thd{Accepted value and initial default}\\
+\midrule
+\code{readAll}&Logical. Default false for files and true for collections.\\
+\code{readSegment}&Distinct one-based image indices in a double row
+vector. Default empty. File reads only.\\
+\code{IndexImages}&Logical. Default false. Prepare remaining deferred
+images during a file read. Indexing can read compressed bytes.\\
+\code{Backend}&\code{"auto"} by default, \code{"matlab"} or
+\code{"native"}. Use lower-case tokens.\\
+\code{JPEG2000Backend}&Inherits the generic request. For C8 it also
+accepts \code{"mex"}.\\
+\code{Threads} and \code{JPEG2000Threads}&Whole double values from
+1 through $2^{31}-1$. Default 4. C8 inherits the generic setting unless
+overridden. Native C8 codec pools can also use coordinating threads.\\
+\code{Rows}, \code{Columns}&Inclusive pairs for \code{readRegion}.
+Default entire axis.\\
+\code{Frame}, \code{Reduction}&Optional single frame and resolution
+level for \code{readRegion}. Defaults are all frames and level 0.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Hard limits and their scope}
+Use a positive whole double up to \code{flintmax} for \code{MaxBytes},
+\code{MaxPixels} and the collection-only \code{MaxFiles}. Each defaults
+to \code{flintmax}. A lower budget is useful when handling unfamiliar
+data. A zero limit is invalid.
+\begin{tabularx}{\linewidth}{@{}P{1.69in}Y@{}}
+\toprule
+\thd{Request}&\thd{What counts toward the limits}\\
+\midrule
+Initial file or collection&Required metadata, selected image bytes
+and selected samples. A collection also counts input files.\\
+\code{readSegment} or \code{readAll} on a file&Newly read encoded
+payloads and all samples retained after loading.\\
+\code{readBlock}&The chosen collection block. Other retained blocks
+do not consume this request's sample budget.\\
+\code{readRegion}&Bytes needed for this read and samples returned
+in the selected region, across all included bands and frames.\\
+\bottomrule
+\end{tabularx}
+Use a nonnegative double for \code{MemoryWarningBytes}. The threshold
+controls an estimate. It cannot reserve memory or cap actual usage.
+
+\folio{Budget memory and diagnose a read}{A sample count is the product of
+rows, columns, bands and frames. Encoded bytes and process memory are
+different quantities.}
+Five 5000 by 15000 single-band images contain 375 million samples.
+At 16-bit storage the decoded arrays alone use 750 million bytes,
+approximately 715 MiB. Metadata, stored snapshots, codec workspaces
+and copies can increase the process peak. Use \code{MaxPixels} for
+sample counts and \code{MaxBytes} for encoded input. Both default to
+\code{flintmax}. The default advisory threshold is 4 GiB. Set
+\code{MemoryWarningBytes=Inf} to suppress it. An explicit hard budget
+still applies.
+
+\begin{tabularx}{\linewidth}{@{}P{1.51in}Y@{}}
+\toprule
+\thd{Status}&\thd{What to inspect}\\
+\midrule
+\code{OK}&Check \code{pixels_complete}, \code{metadata_complete} and
+\code{context_complete} for the scope of the success.\\
+\code{InvalidInput}&Check indices, option types, mutually exclusive
+requests, ranges and positive integer limits.\\
+\code{ResourceLimit}&Review the stated byte or sample requirement,
+allocation size and any inherited limit.\\
+\code{UnsupportedFeature}&Identify version, compression, mode or
+organization outside the supported cases.\\
+\code{MalformedFile}&Check lengths, relationships, known field bytes
+and encoded image integrity.\\
+\code{IOError}&Check local path, read permissions and temporary storage.\\
+\code{SourceChanged}&Read metadata again from the intended source.\\
+\code{MissingDependency}&Select MATLAB where available or rebuild the
+requested gateway.\\
+\code{MissingFile}&Check the supplied manifest or member list.\\
+\bottomrule
+\end{tabularx}
+
+A location contains a source path, scope, optional one-based member or
+segment index and zero-based byte offset where available. A missing
+offset can be NaN. For an unexpected missing static method inspect
+\code{which nfx.File -all} and remove stale checkouts from the path.
+
+\callout{Generated code}{Perform host reads and deferred operations in
+MATLAB. The Coder kit tests selected portable operations separately.
+Support for a compiled application requires execution on a licensed
+machine. See the build guide for the probe procedure.}
+
+\folio{MATLAB API inventory}{This index is generated at build time from
+the package's public source files. Prefix each name with \code{nfx.}.
+Use \code{help nfx.ImageSegment} or the corresponding qualified name
+for constructor details and method signatures.}
+A TRE's lookup column lists owners with a typed method. F means
+\code{File}, I means \code{ImageSegment} and T means \code{TextSegment}.
+A method can inspect a derived record such as J2KLRA. Its presence
+does not authorize manual attachment. Owner, field and context
+constraints still apply. On a wrapper, use \code{getCONTXA},
+\code{getFSYNWA} or \code{getFASYWA} for nested wrapper lookups.
+\input{nfxcatalog.tex}
+\end{document}

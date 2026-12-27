@@ -1,0 +1,138 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{nfxmanual}[2026/12/26 NFX technical manuals]
+\RequirePackage[letterpaper,left=0.96in,right=0.96in,top=1.04in,bottom=1.00in,
+                headheight=18pt,headsep=17pt,footskip=34pt]{geometry}
+\RequirePackage[T1]{fontenc}
+\RequirePackage{lmodern}
+\RequirePackage{textcomp}
+\RequirePackage{microtype}
+\RequirePackage{xcolor}
+\RequirePackage{array,booktabs,tabularx,longtable}
+\RequirePackage{enumitem}
+\RequirePackage{listings}
+\AddToHook{env/tabularx/before}{\par\smallskip}
+\AddToHook{env/tabularx/after}{\par\smallskip}
+\RequirePackage{fancyhdr}
+\RequirePackage{tikz}
+\RequirePackage{hyperref}
+\definecolor{Ink}{HTML}{172B3F}
+\definecolor{Deep}{HTML}{102C46}
+\definecolor{Lagoon}{HTML}{026967}
+\definecolor{Mint}{HTML}{8EE2D0}
+\definecolor{Amber}{HTML}{F1B547}
+\definecolor{Slate}{HTML}{455B6B}
+\definecolor{Pale}{HTML}{EFF5F6}
+\definecolor{Hair}{HTML}{B9CECF}
+\definecolor{Cloud}{HTML}{D3E5ED}
+\hypersetup{colorlinks=true,linkcolor=Lagoon,urlcolor=Lagoon,
+  citecolor=Lagoon,pdfauthor={NFX contributors},bookmarksnumbered=true,
+  pdfdisplaydoctitle=true}
+\providecommand{\NFXtocsize}{}
+\providecommand{\NFXrevision}{working tree}
+\InputIfFileExists{nfxbuild.tex}{}{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.3pt plus 1pt minus 1pt}
+\setlength{\emergencystretch}{1.4em}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.18}
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{2}
+\setlist{leftmargin=1.55em,itemsep=2.2pt,topsep=3.4pt,parsep=0pt}
+\setlist[itemize]{label={\color{Lagoon}\footnotesize\textbullet}}
+\setlist[enumerate]{label={\color{Lagoon}\sffamily\bfseries\arabic*.}}
+\renewcommand{\contentsname}{Contents}
+\renewcommand{\section}{\@startsection{section}{1}{0pt}%
+    {-2.6ex plus -0.7ex minus -.2ex}{1.2ex}%
+    {\sffamily\bfseries\color{Deep}\fontsize{19}{23}\selectfont\raggedright}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{0pt}%
+    {-2.3ex plus -.5ex minus -.2ex}{.75ex}%
+    {\sffamily\bfseries\color{Lagoon}\fontsize{13}{16}\selectfont\raggedright}}
+\renewcommand{\subsubsection}{\@startsection{subsubsection}{3}{0pt}%
+    {-1.8ex plus -.4ex minus -.2ex}{.5ex}%
+    {\sffamily\bfseries\color{Deep}\normalsize\raggedright}}
+\renewcommand{\@seccntformat}[1]{\textcolor{Lagoon}{\csname the#1\endcsname}\quad}
+\newcommand{\code}[1]{\texttt{\small\detokenize{#1}}}
+\newcommand{\key}[1]{{\sffamily\bfseries\color{Deep}#1}}
+\newcommand{\tagid}[1]{{\sffamily\bfseries\color{Lagoon}#1}}
+\newcommand{\lead}[1]{{\large\color{Slate}#1\par}}
+\newcommand{\guide}[1]{\emph{#1}}
+\newcommand{\callout}[2]{\par\smallskip\begingroup\setlength{\fboxsep}{9pt}%
+  \noindent\colorbox{Pale}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+    \raggedright\small\key{#1}\par\vspace{3pt}#2}}\par\endgroup\smallskip}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\thd}[1]{\textcolor{Lagoon}{\sffamily\bfseries #1}}
+\newcommand{\folio}[2]{\clearpage\section{#1}\lead{#2}}
+\newcommand{\req}[3]{\par\noindent\tagid{#1}\enspace\key{#2}\par\nobreak
+  \vspace{-2pt}#3\par}
+\newcommand{\evidence}[1]{\par\nobreak{\small\color{Slate}\textsf{Verification}\enspace #1\par}}
+\newcommand{\caseplan}[4]{\req{#1}{#2}{#3}\par\nobreak
+    {\small\key{Pass when}\enspace #4\par}}
+\lstset{basicstyle=\ttfamily\fontsize{9.1}{11.4}\selectfont\color{Ink},
+  keywordstyle=\color{Lagoon}\bfseries,commentstyle=\color{Slate}\itshape,
+  stringstyle=\color{Lagoon},showstringspaces=false,keepspaces=true,
+  columns=fullflexible,tabsize=4,upquote=true,breaklines=true,
+  breakatwhitespace=true,breakindent=1.2em,frame=single,framerule=0pt,
+  backgroundcolor=\color{Pale},framesep=6pt,xleftmargin=6pt,xrightmargin=6pt,
+  aboveskip=8pt,belowskip=8pt}
+\lstnewenvironment{matlab}{\lstset{language=Matlab}}{}
+\lstnewenvironment{cpp}{\lstset{language=C++}}{}
+\lstnewenvironment{terminal}{\lstset{language={}}}{}
+\newcommand{\NFXshort}{NFX}
+\newcommand{\NFXvolume}{00}
+\fancypagestyle{nfx}{
+  \fancyhf{}
+  \fancyhead[L]{\sffamily\bfseries\small\color{Deep}NFX\quad
+    \textcolor{Lagoon}{/}\quad\NFXshort}
+  \fancyhead[R]{\sffamily\footnotesize\color{Slate}TECHNICAL MANUAL\enspace\NFXvolume}
+  \fancyfoot[L]{\sffamily\footnotesize\color{Slate}NITF File eXchange\quad
+    \textcolor{Lagoon}{/}\quad\NFXrevision}
+  \fancyfoot[R]{\sffamily\footnotesize\color{Slate}\hyperlink{contents}{Contents}\quad
+    \textcolor{Lagoon}{/}\quad\textbf{\thepage}}
+  \renewcommand{\headrulewidth}{0.5pt}
+  \renewcommand{\footrulewidth}{0pt}}
+\newcommand{\manual}[6]{%
+  \renewcommand{\NFXvolume}{#1}\renewcommand{\NFXshort}{#2}%
+  \hypersetup{pdftitle={NFX | #2}}%
+  \color{Ink}\pagestyle{nfx}\thispagestyle{empty}%
+  \begin{tikzpicture}[remember picture,overlay,x=1in,y=1in]
+    \begin{scope}[shift={(current page.south west)}]
+      \fill[Deep] (0,5.35) rectangle (8.5,11);
+      \fill[Lagoon] (0,5.27) rectangle (8.5,5.35);
+      \fill[Amber] (0.96,5.27) rectangle (2.15,5.35);
+      \foreach \x in {0,...,5}{\foreach \y in {0,...,4}{
+        \pgfmathtruncatemacro{\tint}{12+mod(5*\x+11*\y+13*\x*\y+3*#1,37)}
+        \fill[Mint,opacity=\tint/100] (5.78+0.43*\x,8.45+0.43*\y)
+           rectangle ++(0.39,0.39);}}
+      \draw[Amber,line width=1pt] (6.19,8.86) rectangle ++(0.86,0.86);
+      \draw[Amber,line width=1pt] (6.62,9.19) -- ++(0,.20)
+        (6.52,9.29) -- ++(.20,0);
+      \node[anchor=west,text=white,inner sep=0pt,font=\sffamily\bfseries
+        \fontsize{30}{32}\selectfont] at (.96,9.82) {NFX};
+      \node[anchor=west,text=Cloud,inner sep=0pt,font=\sffamily\large]
+        at (.96,9.31) {NITF File eXchange};
+      \node[anchor=west,text=Mint,inner sep=0pt,font=\sffamily\bfseries\small]
+        at (.96,8.18) {TECHNICAL MANUAL\quad / \quad #1};
+      \node[anchor=west,text=white,align=left,inner sep=0pt,font=\sffamily
+        \bfseries\fontsize{33}{38}\selectfont] at (.96,6.91) {#3};
+      \node[anchor=north west,text=Deep,align=left,inner sep=0pt,text width=6.55in,
+        font=\fontsize{15}{19}\selectfont] at (.96,4.73) {#4};
+      \node[anchor=north west,text=Lagoon,inner sep=0pt,font=\sffamily\bfseries\small]
+        at (.96,3.15) {INTENDED READER};
+      \node[anchor=north west,text=Ink,inner sep=0pt,text width=6.55in,font=\large]
+        at (.96,2.86) {#5};
+      \draw[Hair] (.96,1.77) -- (7.54,1.77);
+      \node[anchor=west,text=Slate,inner sep=0pt,font=\sffamily\small]
+        at (.96,1.40) {Review copy\quad / \quad \today};
+      \node[anchor=east,text=Slate,inner sep=0pt,font=\sffamily\small]
+        at (7.54,1.40) {\NFXrevision};
+      \node[anchor=north west,text=Slate,inner sep=0pt,text width=6.54in,
+        font=\sffamily\small] at (.96,1.06) {#6};
+    \end{scope}
+  \end{tikzpicture}
+  \null\clearpage\hypertarget{contents}{}\pdfbookmark[1]{Contents}{toc}
+  \begingroup\NFXtocsize\setlength{\parskip}{1pt}\tableofcontents\endgroup
+  \clearpage\raggedbottom}
+\widowpenalty=8500
+\clubpenalty=8500
+\endinput

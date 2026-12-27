@@ -1,0 +1,359 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\begin{document}
+\manual{05}{MATLAB test plan}{MATLAB API\\test plan}
+  {Qualify NITF creation, reading, validation and editing. Exercise the
+   MATLAB implementation alone before comparing optional accelerators
+   on identical data.}
+  {Test engineers, contributors and reviewers assessing public API
+   behavior or preparing a release candidate.}
+  {Scope \enspace MATLAB unit, integration, interoperability and endurance tests}
+
+\section{Test objectives}
+\lead{The reference is the declared NITF layout and independently known
+sample data. A file that NFX can read back still needs independent checks.}
+\subsection{Kinds of evidence}
+\begin{tabularx}{\linewidth}{@{}P{1.45in}Y@{}}
+\toprule
+\thd{Evidence}&\thd{What to compare}\\
+\midrule
+Literal bytes&Field widths, character classes, binary order, conditional
+fields, extension lengths and physical offsets.\\
+Object values&Native class, significant samples, masks, frame timing,
+attachment order, logical groups and stable attachment IDs.\\
+Independent readers&\code{nitfinfo}, \code{nitfread} and \code{imread}
+on applicable layouts. Document reader limitations.\\
+External references&File and segment digests, original samples, native
+class, metadata, expected acceptance or rejection stage.\\
+Negative controls&Status codes and locations, no silent repair, no
+partial updates on failure, preserved prior destination.\\
+Resource evidence&Bounded reads, advisory memory warnings, exact limits,
+descriptor counts and before/after process counters.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Scope of a pass}
+A passing run covers only the requested suites, installed dependencies,
+test data and MATLAB release. Record the revision and modified files.
+The primary deployment paths are a clean MATLAB source checkout and the
+same code with compatible optional binary adapters installed. The native
+test plan covers C++ contracts below the MATLAB interface.
+
+\subsection{Before running}
+Use an isolated working directory. Verify \code{which nfx.File -all} and
+the binary locations. Record \code{version}, \code{ver}, \code{mexext},
+CPU count, RAM, free space, temporary drive and the selected corpus.
+Enable Java. Install Image Processing Toolbox for the round trips.
+Configure only the optional dependencies that the run is intended to
+exercise. Do not add the generated reports to the MATLAB path.
+
+\folio{Select a run}{Run the root-level function. MATLAB discovers test
+classes from \code{tests/nfx} and each test receives a temporary folder.}
+\subsection{Source-only and accelerated runs}
+\begin{matlab}
+% Clean source checkout without MEX binaries.
+assert(isempty(which('nfx.internal.readerMex')))
+assert(isempty(which('nfx.internal.openjpegMex')))
+basic = runTests(OpenJPEG='');
+
+% In the accelerated checkout after both gateways are built.
+allTests = runTests(OpenJPEG=encoder, OpenJPEGMex=true, ...
+    NativeReader=true, LargeData=true, Corpus=manifest);
+\end{matlab}
+The path \code{encoder} names \code{opj_compress.exe}. The path
+\code{manifest} names the external JSON file. The runner defaults
+\code{OpenJPEG} from \code{NFX_OPENJPEG}. Supply an empty text value
+to exclude the CLI group even if that environment variable is present.
+
+\begin{tabularx}{\linewidth}{@{}P{1.75in}Y@{}}
+\toprule
+\thd{Selection}&\thd{Effect}\\
+\midrule
+\code{OpenJPEG}&Includes CLI fixtures and tests. Supply a working
+Windows OpenJPEG 2.5.4 executable.\\
+\code{OpenJPEGMex=true}&Includes the original in-memory codec tests.\\
+\code{NativeReader=true}&Includes reader gateway and native parity tests.\\
+\code{Corpus=manifest}&Includes external-oracle tests tagged
+\code{ExternalCorpus}.\\
+\code{LargeData=true}&Includes optional scale, extended crop and
+performance-tool checks. Reserve memory and temporary storage first.\\
+\code{Coverage=true}&Instruments the MATLAB package and writes both
+HTML and Cobertura output. Use a separate run for performance.\\
+\bottomrule
+\end{tabularx}
+
+A test carrying several tags requires every corresponding selection.
+Enabling a tag includes cases in discovery. It does not force the backend
+inside tests that explicitly select another path. Removing a tag also
+does not hide an installed binary from automatic selection.
+
+\subsection{Exit criteria}
+Inspect the test count and log. Require no failures or incomplete tests.
+Investigate unexpected count changes. The runner calls \code{assertSuccess}.
+Keep a record of excluded tags and repeat affected cases after any repair.
+
+\folio{File construction and metadata}{Each case identifies representative
+test classes. Append \code{Test.m} to the class stems under \code{tests/nfx}.}
+\caseplan{MT-01}{Header layout and derived fields}
+  {Run Header, Layout, Container, SegmentCount and Writer. Construct one
+   and multiple segments with different comments, bands, block sizes,
+   display levels and attachment offsets. Inspect literal lengths and
+   independently parsed subheaders.}
+  {FL, HL, segment lengths, directory counts, composite placement and
+   complexity match the serialized bytes. Invalid combinations are rejected.}
+\caseplan{MT-02}{Significant bits and samples}
+  {Run ABPP, ImageBandFields, BandMetadata and StorageShape. Include a
+   zero plane, power-of-two boundaries, wider storage and left and right
+   justification. Assign different pixel arrays and inspect the header.}
+  {The required bit count fits the data, explicit settings are validated
+   and class, dimensions and stored significance survive the round trip.}
+\caseplan{MT-03}{TRE snapshots and owner rules}
+  {Run Composition, TREInspection, TREDeserialize, TREDecodeVariants,
+   ReaderMetadata, Wrapper, Overflow and UnknownTRE. Exercise mutable
+   values, repeated tags, stable IDs, independent decode and removal.
+   Check unknown raw bytes, overflow pointers and malformed envelopes.}
+  {Attachment order and payload bytes remain stable. Changes to an
+   unattached or decoded copy do not mutate an existing snapshot.
+   Unsupported content remains available as raw records when its envelope
+   is valid. Invalid length fields cannot create a writable snapshot.}
+\caseplan{MT-04}{Complex payloads}
+  {Run AdditionalTRE, PublishedTRE, PublishedTREBoundary, BNDPLC,
+   SpectralTRE, Illumination and Exploitation. Include optional groups,
+   count-controlled loops, conditional masks, binary floats, engineering
+   descriptors, geographic rings and associated tags.}
+  {Wire fields match independent expectations. Count mismatches, illegal
+   masks and inconsistent associations fail without dropping unrelated
+   metadata. Verify ENGRDA bytes even when a typed interpretation exists.}
+
+\folio{Sensors, profiles and motion}{Do not infer profile conformance
+from a generic validation or an apparently plausible decoded object.}
+\caseplan{MT-05}{Sensor series and continuations}
+  {Run Sensor, SensorField, SensorContinuation, SensorSeriesRead and
+   SensorVelocityCompatibility. Split module 12 across physical SENSRB
+   records. Include repeated type codes, repeated and nonmonotonic
+   timestamps, unrelated records and scanner configurations.}
+  {The logical sensor regroups series by type without reordering samples.
+   Required continuation content survives the rewrite. Level-8
+   Pushbroom and Whiskbroom may omit the complete velocity module.
+   Partly supplied velocity and other missing requirements still fail.}
+\caseplan{MT-06}{Geometric models}
+  {Run RPC00B, RSMIdentification, RSMSet, RSMFile, RSMGrid, RSMPolynomial,
+   RSMAdjustment and the RSM covariance and correlation suites. Exercise
+   the 20-element RPC coefficient groups, section numbering, image
+   domains, parameter sets and covariance dimensions.}
+  {A valid model survives serialization. Missing sections, inconsistent
+   associations and invalid vector or matrix dimensions fail.}
+\caseplan{MT-07}{Typed DESs and SNIP}
+  {Run GLASContainer, GLASFile, Attitude, Ephemeris, SensorDESRead,
+   CovarianceDES, SNIPProfile and ReaderAcceptance. Include typed and
+   edited raw DESs. Compare generic and explicitly requested SNIP checks.}
+  {Validated typed evidence survives a supported round trip. An edit
+   cannot retain stale verification. Unsupported profile combinations
+   fail honestly even when the generic file is valid.}
+\caseplan{MT-08}{Motion and collection context}
+  {Run MotionBlock, MotionStorage, FrameTiming, FrameContext, MIECollection,
+   MIEManifest, CollectionRead, CollectionManifestRead and CollectionContext.
+   Use split filename lists, missing files, frame metadata overrides,
+   exact wide time fields and external block references.}
+  {All named files resolve in declared order, frame precedence and
+   time values remain exact, and missing required inputs yield a located
+   diagnostic. A single component cannot silently claim complete context.}
+
+\folio{Read, crop and write}{Use the same source bytes for MATLAB and
+accelerated reads. Check retained state after successes and failures.}
+\caseplan{MT-09}{Deferred and eager values}
+  {Run DeferredRead, FileRead, ReaderIndex, ReadMemory and FileSystem.
+   Read metadata only, select images out of order and request all. Use a
+   temporary \code{.data} read. Remove or replace the file and repeat
+   with both deferred and loaded copies.}
+  {All metadata remains accessible without loading pixels. A getter
+   leaves the original unchanged. Explicit reads retain samples in the
+   returned value. Changed sources, invalid options and exceeded limits
+   do not produce a partial replacement.}
+\caseplan{MT-10}{Predictive JPEG and NC}
+  {Run LosslessJPEG, MaskedJPEG, NativePixelReader, ImageRegion and
+   ReaderRobustness. Compare independent predictor, restart, precision,
+   mask and justification cases, including omitted blocks and mixed edges.}
+  {Samples, mask and compressed snapshots agree with the fixture. The
+   last partial block and cross-block crops equal complete array slices.
+   Invalid entropy or metadata yields a controlled failure.}
+\caseplan{MT-11}{JPEG2000}
+  {Run JPEG2000Read, WaveletRegion, NativeWavelet, OpenJPEG and
+   OpenJPEGMex. Cover both NPJE and EPJE, odd edges, multi-band data,
+   tiles and all six resolution grids. Compare the original CLI, MEX
+   decoder and native reader where available.}
+  {The source digest matches full-resolution samples. Reduced crops
+   match \code{imread} on the original raw stream with the corresponding
+   reduction. The output grid uses both rounded-up source endpoints.}
+\caseplan{MT-12}{Transactional and selective I/O}
+  {Check indexed reads against ordinary deferred reads. Measure setup
+   and repeated crop costs separately. Exercise validated writes and
+   explicit deferred copying, source changes, destination reuse and a
+   bad final segment. Process collections from deferred frame data.}
+  {The read index retains no samples and changes no output. Verified
+   writes fail on bad required samples. Structural copying preserves
+   unchanged payloads. A failed preparation preserves an existing destination.}
+
+\folio{Exercise incremental I/O}{Run the MT-12 matrix using
+ImageIndexTest, DeferredWriteTest, ImageRegionTest, CollectionReadTest
+and CompressedCollectionTest. Include the CLI group for C8 fixtures.}
+\begin{tabularx}{\linewidth}{@{}P{1.35in}Y Y@{}}
+\toprule
+\thd{Setup}&\thd{Action}&\thd{Expected evidence}\\
+\midrule
+Multiple NC images&Set the sample budget to one image.
+Try \code{readAll}, then write from the original deferred file.&
+The aggregate read fails. The default write succeeds and changes
+no retained-image flags.\\
+Reblocking&Change width and height and clear ABPP. Set the byte budget
+one below the input length, then at the input length.&A short budget
+fails. The successful output length follows the edited grid. Precision
+matches the maximum stored value.\\
+Trusted copy&Set \code{MaxPixels=1}. Copy NC, C5, masked M5 and both
+C8 profiles. Corrupt the final frame, EOC, SOD or a mask offset.&
+Whole-file digests agree on exact fixtures. A structural fault prevents
+replacement even after earlier successful segments.\\
+Sample corruption&Insert 1 in a binary CLOUD grid. Try the
+original header and a \code{CLDPCT} edit.&A strict write rejects both.
+Only unchanged metadata permits a structural copy. Full decode fails.\\
+NC temporal block&Read the first and last frames, a cross-block
+rectangle and a trailing partial block. Vary the byte limit by one.&
+Every native sample matches the selected four-dimensional slice.
+Each intersecting block charges one frame's planes.\\
+Motion files&Defer the collection including its quick look, retain one
+block, remove the last backing member and attempt a rewrite.&
+Staging fails before any replacement. The old manifest and every old
+member remain unchanged. No temporary file remains.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Publication after successful staging}
+On a separate valid collection make one later destination read-only.
+A rename failure may leave earlier members published. Verify the
+diagnostic lists completed paths, preserves the protected file and
+leaves the old manifest in place. Restore the test fixture's
+permissions during teardown. Repeat a block load with external timing
+and a manually replaced deferred image. Check that an opaque tag in a
+different block leaves \code{metadata_complete} false on failure.
+
+\folio{Prepare independent inputs}{Use Python 3.11 or later for
+\code{jbpy} 0.7.0. The generator builds NITF files without MATLAB or
+NFX. Choose a new output directory under \code{tests/data}.}
+\begin{terminal}
+python -m pip install --target artifacts/interop-python jbpy==0.7.0
+$env:PYTHONPATH = 'artifacts/interop-python'
+$generator = 'tests/interop/generate.py'
+$cli = '.\tools\setupOpenJPEG.ps1'
+$encoder = & $cli
+$cjpeg = 'C:\tools\libjpeg-turbo\cjpeg.exe'
+python $generator tests/data/reference --encoder $encoder --cjpeg $cjpeg
+\end{terminal}
+Supply a lossless-capable \code{cjpeg} from libjpeg-turbo 3.2.2. The
+native library build disables upstream tools. Supply this test-only
+executable separately. Omit a codec option to generate a smaller corpus.
+With both encoders, the five files hold 21 image segments. The files
+contain blocked NC, NPJE and EPJE with single and multiple tiles,
+predictive JPEG, masked predictive JPEG and a mixed file.
+
+\caseplan{MT-13}{External producer comparison}
+  {Set \code{Corpus} to the generated \code{manifest.json}. Run
+   Interoperability for each configured backend. Alter a local control
+   digest and confirm that testing fails at the intended comparison.
+   Restore the original for acceptance.}
+  {Original file hashes, segment digests, native little-endian sample
+   hashes in MATLAB order, types, dimensions, masks and selected crops
+   match. The default rewrite is byte-identical.}
+\subsection{Other producers}
+Version 2 manifests can request \code{exact}, \code{semantic}, \code{read}
+or \code{reject}. Semantic cases compare the recorded metadata, samples
+and stored bytes after another read. Read-only cases skip writing.
+For rejection cases record the failing stage and diagnostic code and
+optionally the offset and index. A pixel-stage failure must first
+succeed on metadata. See \code{tests/interop/README.md} for the schema.
+\begin{terminal}
+python tests/interop/public_samples.py tests/data/public --download
+\end{terminal}
+This separate matrix checks expected rejection boundaries for pinned
+external files. A matching rejection does not demonstrate successful
+interoperability or establish that an input violates a standard.
+
+\folio{Stress and performance}{Record the workload and its environment.
+Use separate processes for memory comparisons. Keep timings out of
+functional pass criteria.}
+\caseplan{MT-14}{Large offsets and dimensions}
+  {Use ReaderScale and CompressedScale with \code{LargeData=true}.
+   Cover a sparse file near ten billion bytes, five 5000 by 15000 NPJE
+   images, a 20000-square NC image, a 75-million-sample omitted M5 mask,
+   201 segments and a 20-frame compressed collection.}
+  {All planned lengths, final samples, selected sets and digests match.
+   A one-byte or one-sample shortfall returns \code{ResourceLimit}.
+   No test requires allocation of an entire sparse image to read its tail.}
+\caseplan{MT-15}{Endurance}
+  {Run the following mixed workload and retain the table. Compare early,
+   middle and late windows. Inspect MATLAB files, process handles,
+   threads, private memory and working set.}
+  {Expected failures are controlled, all digests match and no MATLAB
+   file descriptor accumulates. Investigate sustained growth across
+   repeated equivalent windows before release.}
+\begin{matlab}
+manifest = fullfile('tests', 'data', 'reference', 'manifest.json');
+stats = runReaderEndurance(Corpus=manifest, FileIndex=5, ...
+    Iterations=10800, SampleEvery=450, ...
+    Backends=["matlab" "native" "auto"]);
+\end{matlab}
+\caseplan{MT-16}{Timing regression}
+  {Use ReaderTools and \code{runReaderBenchmarks}. Request at least 20
+   samples for p95. Time full reads, first-image selection and a specified
+   image, bounds and reduction. Match input digest, host, release, route
+   and thread count with \code{compareReaderBenchmarks}.}
+  {Every timed sample is verified outside the timer. Document unmatched
+   cases, repeat results with excessive variability and investigate
+   fixed-workload changes before attributing them to a product change.}
+
+\subsection{Evidence to archive}
+Record selected and excluded groups, result counts, elapsed time, corpus
+producer and hashes, benchmark jobs, any reproduction commands and
+corrective actions. Archive generated reports locally. Track regression
+source and any new, deterministic input generators with the implementation.
+
+\folio{Measure isolated resource use}{Run one request per process.
+Record results on the same machine with the same source bytes and
+backend. This is a measurement procedure for MT-12 and MT-16.}
+\begin{terminal}
+$manifest = 'tests/data/reference/manifest.json'
+$bench = '.\tools\measureReaderMemory.ps1'
+foreach ($mode in 'rewrite','stream','copy') {
+    & $bench -Corpus $manifest -FileIndex 5 -Mode $mode `
+        -Backend native -Threads 8
+}
+\end{terminal}
+Select an exact, multi-image corpus case. The mixed-file example
+above assumes the full reference generator produced five files.
+Use a larger local case for a meaningful memory separation. Start
+each comparison from the same deferred metadata state.
+
+\begin{tabularx}{\linewidth}{@{}P{1.03in}Y@{}}
+\toprule
+\thd{Mode}&\thd{Quantity under test}\\
+\midrule
+\code{rewrite}&Load all images and write the retained snapshots.
+The result includes the memory for the complete decoded set.\\
+\code{stream}&Call the default write. All images undergo validation,
+but only one extra deferred image is live at a time.\\
+\code{copy}&Use \code{PassThrough=true}. The effective route is
+structural. Its performance cannot stand in for a decoded read.\\
+\bottomrule
+\end{tabularx}
+After timing, the tool checks the complete file digest and the retained
+image set. A mismatch invalidates that observation. Inspect the JSON
+under \code{artifacts/reader-memory} for elapsed seconds and the
+increase in the process peak working set. An early startup peak can mask
+smaller allocations. Treat single runs as observations only.
+
+\subsection{Decision}
+Record the three signatures, selected decoder, requested threads, host,
+MATLAB update, source digest, image count, component shape and encoding.
+Repeat with larger image counts to check growth. Investigate unexpected
+growth with the same source and no competing memory-heavy workloads.
+Retain the logs locally alongside independently recorded file metadata.
+\end{document}

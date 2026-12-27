@@ -10,6 +10,23 @@ $ErrorActionPreference = 'Stop'
 # own built-in utility module when running this script through system().
 $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
 $root = Split-Path -Parent $PSScriptRoot
+
+function Get-NfxCoverageSources {
+    # Store portable relative paths. Local CMake and diagnostic files stay out.
+    $native = Join-Path $root 'native'
+    $files = @(Get-Item -LiteralPath (Join-Path $native 'CMakeLists.txt'))
+    foreach ($name in @('include', 'src', 'tests')) {
+        $files += Get-ChildItem -LiteralPath (Join-Path $native $name) -File -Recurse |
+            Where-Object { $_.Extension -in @('.hpp', '.cpp') }
+    }
+    foreach ($file in ($files | Sort-Object FullName)) {
+        [ordered]@{
+            path = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
+            sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+        }
+    }
+}
+
 if ($CMake -eq '') {
     $CMake = Join-Path $CompilerRoot 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
     if (-not (Test-Path -LiteralPath $CMake)) {
@@ -27,6 +44,7 @@ if ($Coverage) {
     if (-not (Test-Path -LiteralPath $collector)) {
         throw 'Install the Visual Studio Code Coverage Tools component.'
     }
+    $sources = @(Get-NfxCoverageSources)
     $env:Path = "$runtime;$env:Path"
 }
 if ($Sanitize) {
@@ -74,11 +92,16 @@ $static = Join-Path $openjpeg 'static-msvc2022'
 if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
 & $CMake --build $build --config Release --parallel 2
 if ($LASTEXITCODE -ne 0) { throw 'Native reader build failed.' }
-& $ctest --test-dir $build -C Release --output-on-failure
-if ($LASTEXITCODE -ne 0) { throw 'Native reader tests failed.' }
 if ($Coverage) {
     $output = Join-Path $root 'coverage\native'
     New-Item -ItemType Directory -Force -Path $output | Out-Null
+    $junit = Join-Path $output 'ctest.xml'
+    & $ctest --test-dir $build -C Release --output-on-failure --no-tests=error --output-junit $junit
+} else {
+    & $ctest --test-dir $build -C Release --output-on-failure --no-tests=error
+}
+if ($LASTEXITCODE -ne 0) { throw 'Native reader tests failed.' }
+if ($Coverage) {
     $data = @()
     foreach ($name in @('reader_tests', 'jpeg_tests', 'wavelet_tests')) {
         $exe = Join-Path $build "Release\$name.exe"
@@ -90,5 +113,21 @@ if ($Coverage) {
     $report = Join-Path $output 'cobertura.xml'
     & $collector merge -f cobertura -o $report $data
     if ($LASTEXITCODE -ne 0) { throw 'Cannot merge native coverage.' }
+    # Bind the local test outcomes to the same coverage build. The
+    # document builder verifies both digests before printing test counts.
+    if ((ConvertTo-Json $sources -Compress) -cne (ConvertTo-Json @(Get-NfxCoverageSources) -Compress)) {
+        throw 'Native sources changed during coverage.'
+    }
+    $execution = [ordered]@{
+        report = (Get-FileHash -Algorithm SHA256 -LiteralPath $report).Hash.ToLowerInvariant()
+        ctest = (Get-FileHash -Algorithm SHA256 -LiteralPath $junit).Hash.ToLowerInvariant()
+        generator = 'Visual Studio 17 2022'
+        architecture = 'x64'
+        configuration = 'Release'
+        cmake = (& $CMake --version | Select-Object -First 1)
+        sources = $sources
+    }
+    $execution | ConvertTo-Json -Depth 4 |
+        Set-Content -LiteralPath (Join-Path $output 'execution.json') -Encoding UTF8
     Write-Output "Standalone native coverage written to $report"
 }

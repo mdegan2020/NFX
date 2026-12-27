@@ -1,0 +1,244 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\begin{document}
+\manual{06}{Native test plan}{Native reader\\test plan}
+  {Verify the C++17 payload decoders, their resource bounds and their
+   integration into MATLAB. Separate codec behavior from NITF interpretation.}
+  {Engineers changing the reader, compiler flags, codec revisions, scheduling
+   or the MATLAB gateway.}
+  {Scope \enspace Standalone CTest, memory instrumentation and gateway parity}
+
+\section{Qualification strategy}
+\lead{A passing native build requires correct samples, controlled failure
+and valid buffer boundaries. A fast run with a different result fails.}
+
+\subsection{Systems under test}
+\begin{tabularx}{\linewidth}{@{}P{1.54in}Y P{1.72in}@{}}
+\toprule
+\thd{Unit}&\thd{Obligation}&\thd{Primary evidence}\\
+\midrule
+\code{reader.cpp}&Checked arithmetic, borrowed spans, shape, region,
+NC plan and unpacking.&\code{reader_tests}\\
+\code{jpeg.cpp}, validation header&Predictive JPEG, M5 directory,
+entropy verification and crops.&\code{jpeg_tests}\\
+\code{wavelet.cpp}&SIZ checks, tile copying, wavelet reduction and
+aggregate batch budget.&\code{wavelet_tests}\\
+\code{parallel.hpp}&Thread budget, joining and deterministic failure
+when several operations fail.&JPEG and wavelet tests\\
+\code{readerMex.cpp}&MATLAB type, ownership, shape, error translation
+and public read behavior.&MATLAB integration suites\\
+Original OpenJPEG adapter&In-memory encoding and older JPEG2000
+decode path.&\code{OpenJPEGMexTest}\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Entry conditions}
+Use a clean checkout of the revision under review. Record the CMake
+generator, compiler version, target architecture, codec versions and
+digests, test options, CPU and available memory. Use the pins and
+procedures in the \guide{Build and installation} guide. Preserve failing
+inputs in a local, access-controlled directory. The standalone tests
+generate their own images and require no external files or MATLAB.
+
+\subsection{What needs a separate result}
+Record Release, instrumented coverage, AddressSanitizer and MATLAB
+integration as separate runs. Each exercises a different boundary.
+Measure performance only with the intended optimized binaries.
+No tested module establishes general decoder conformance for other
+JPEG processes, signed samples, arbitrary wavelet profiles or a complete
+NITF container.
+
+\folio{Execute the configurations}{The first three commands after the
+compiler path build separate configurations with the same pinned inputs.
+Reproduce any failure in the matching configuration.}
+\begin{terminal}
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Sanitize
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Coverage
+\end{terminal}
+Run from the checkout root. For repeated execution use the matching
+CTest executable and build directory. In a developer shell where
+\code{ctest} is on PATH, a Release repeat looks like this.
+\begin{terminal}
+ctest --test-dir artifacts/native/msvc2022 -C Release --repeat until-fail:3
+\end{terminal}
+
+\subsection{Stop conditions}
+\begin{itemize}
+\item A nonzero compiler, linker, CTest, collector or MATLAB exit code
+requires investigation. Confirm that each standalone suite actually ran.
+A missing tool is an environment gap.
+\item Stop a memory-instrumented run on an AddressSanitizer finding.
+Preserve the stack, failing configuration and smallest input. Reproduce
+with symbols and the same dependency revisions.
+\item Reject an unexpected success on invalid data, a mismatched sample,
+a changed guard value or an incorrect failure location. Never consume
+partially decoded buffers after an error.
+\end{itemize}
+
+\subsection{Read the results}
+\code{Testing/Temporary/LastTest.log} in each CMake build folder records
+CTest execution. Each executable contains many assertions. A three-test
+summary counts processes. A process can test many images or regions. Keep
+\code{coverage/native/cobertura.xml} for the coverage document. A normal
+coverage result includes duplicate source lines from different executables.
+The coverage guide defines how to deduplicate them.
+
+\callout{Instrumentation boundary}{The CMake options instrument the NFX
+targets. The helpers build the upstream codec archives separately. Do not
+describe those archives, the MEX adapters or MATLAB as covered by the
+standalone sanitizer or coverage configuration.}
+
+\folio{Core and NC cases}{Run \code{native_reader} after changes to the
+public header, arithmetic, layout validation or uncompressed data path.}
+\caseplan{NT-01}{Arithmetic and byte ranges}
+  {Call \code{sum}, \code{product} and \code{blocks} with the largest
+   representable size, zero, one and two. Request an exact final byte, a
+   span starting past the end, a null view and an overflowing count.}
+  {Representable computations are exact. Overflow yields \code{limit}.
+   Empty dimensions yield \code{invalid}. Invalid byte views yield
+   \code{malformed} at the requested relative offset.}
+\caseplan{NT-02}{Destination contract}
+  {Pass an undersized destination, null pointer, misaligned 16-bit
+   address, empty shape and invalid precision. Exercise an exact sample
+   cap and one below the image count.}
+  {Invalid output is rejected before writing. The correct budget succeeds.
+   Inspect \code{ErrorCode} for each failure.}
+\caseplan{NT-03}{NC permutation and significance}
+  {Build a five-row, 77-column image with three-by-38 blocks, partial
+   edges and a strip boundary. Use an independent mapping from expected
+   element index to wire position.}
+  {Every decoded element agrees with the constructed reference for
+   all rows of the matrix below. No padded cells appear in the result.}
+
+\begin{tabularx}{\linewidth}{@{}P{.86in}P{.90in}P{.75in}P{.80in}Y@{}}
+\toprule
+\thd{Mode}&\thd{Precision}&\thd{Bands}&\thd{Frames}&\thd{Focus}\\
+\midrule
+B&8&1&1&Single plane\\
+B&16&3&1&Endian conversion and band order\\
+F&8&1&3&Frame stride\\
+T&16&5&3&Band and frame order together\\
+\bottomrule
+\end{tabularx}
+
+\caseplan{NT-04}{Truncation and padding}
+  {Decode sampled prefixes into storage surrounded by sentinels. Then
+   submit a complete input. Finally set the last padding byte to one.}
+  {Prefixes fail with unchanged output, a complete decode preserves both
+   guards and nonzero padding identifies the offending block.
+   The zero-padding restriction is specific to this supported NC layout.}
+
+\folio{Predictive JPEG cases}{Run \code{lossless_jpeg} for C5 and M5.
+Generate the entropy data through the pinned TurboJPEG compressor from
+a deterministic plane whose values are known before compression.}
+\caseplan{NT-05}{Precision and predictors}
+  {For each predictor 1 through 7, exercise monochrome precisions 2
+   through 16 and an 8-bit three-component layout. Encode 9 by 11
+   blocks with row restarts and assemble a 15 by 19 image.}
+  {The 112 predictor and layout combinations reproduce every significant
+   sample using the correct storage width. Test both full and edge blocks.}
+\caseplan{NT-06}{Directory preflight}
+  {Change the number of entries, interrupt contiguity, alter dimensions,
+   truncate the last stored frame at each byte and use unsupported
+   frame counts or block widths. Include empty limits and a missing index.}
+  {Each invalid directory or budget fails before decoding. Repeating the
+   unmodified case succeeds with the original shape.}
+\caseplan{NT-07}{Mask and pad semantics}
+  {Supply a leading mask area, omit opposite corners, vary the fill and
+   flag a stored block whose first component equals zero. Include an
+   omitted entry carrying a pad flag and an out-of-range fill.}
+  {Omitted samples equal the fill. A pad match must include every RGB
+   component. A valid monochrome flag succeeds. A missing match,
+   inconsistent omission or invalid fill fails.}
+\caseplan{NT-08}{Crop bounds and failure ordering}
+  {Compare 16 deterministic windows per configuration to complete
+   output, varying workers from one through four. Include a cross-block
+   chip. Damage both stored entropy streams and read an omitted corner
+   before requesting the full image.}
+  {Sentinel values survive and each chip equals the corresponding full
+   slice. Untouched damaged entropy does not invalidate the omitted corner.
+   A full decode reports the earliest damaged stored block.}
+\callout{Independent container checks}{The standalone tests receive a
+directory from their caller. Use the MATLAB test plan for the NITF APP6
+marker, BMR and TMR parsing, byte justification, TMR-only scanning,
+omission flags and absolute file offsets.}
+
+\folio{Wavelet cases}{Run \code{jpeg2000} with the direct OpenJPEG
+fixtures. Retain a mathematical sample reference for full resolution.
+Compare crops with a separate full-grid decode at each reduced level.}
+\caseplan{NT-09}{Plan geometry and truncation}
+  {Construct 37 by 2051 RGB at 8 bits, 1027 by 47 monochrome at 16
+   bits and 32-square monochrome at 8 bits. Exercise every truncated
+   prefix of the small input and mutations of the SIZ fields.}
+  {The valid plans return the full source shape. The supplied invalid
+   prefixes and changed geometry are rejected.}
+\caseplan{NT-10}{Mixed batches}
+  {Submit all three inputs together with 1, 2, 4 and 8 requested
+   threads. Use the sum of the destination element counts. Decrease
+   the limit, change the second destination's byte count or shape,
+   then pass a zero thread budget.}
+  {Each valid result matches the generator. Preflight identifies the
+   failing member when applicable. A zero thread budget is invalid.}
+\caseplan{NT-11}{Tile scheduling and reductions}
+  {Use a pair of 35 by 3091 single-band images and verify both outputs.
+   Exercise levels 0 through 5. Select a window straddling a tile edge and
+   12 deterministic crops at each level. Include one fewer permitted
+   sample than the crop needs and a request extending beyond the grid.}
+  {All cropped samples and guard values match the full-grid references.
+   Out-of-range requests, level 6 and insufficient output budgets fail.
+   The source dimensions remain independent of the requested window.}
+\caseplan{NT-12}{Several failing members}
+  {Damage markers beyond the SIZ fields in two members with different
+   decode costs. Submit them repeatedly in the same order.}
+  {Failures identify the first affected one-based job, independent of
+   completion order. Discard every result from the failed batch.}
+
+\subsection{Independent reference}
+The OpenJPEG fixture writer shares a codec family with the decoder.
+MATLAB's \code{imread} reductions and the source-plane digests in the
+external corpus provide separate checks. Reconcile differences before
+using the output to support a performance claim.
+
+\folio{Gateway and regression exit}{The MATLAB suite checks the object
+contract around the native reader. It also exercises behavior when a
+binary is unavailable or the caller explicitly selects MATLAB.}
+\begin{matlab}
+binary = buildNativeReader();
+codec = buildOpenJPEGMex();
+results = runTests(NativeReader=true, OpenJPEGMex=true, ...
+    OpenJPEG=encoder, Corpus=manifest, LargeData=true);
+\end{matlab}
+Use the executable and manifest paths from the build and MATLAB test
+guides. In a second checkout without either MEX file, run the eligible
+fallback tests against the same corpus in a fresh MATLAB process.
+\begin{matlab}
+fallback = runTests(OpenJPEG='', Corpus=manifest, LargeData=true);
+\end{matlab}
+
+\caseplan{NT-13}{Gateway arguments and fallback}
+  {Exercise \code{NativeReaderTest}, \code{NativePixelReaderTest} and
+   \code{NativeWaveletTest}. Pass invalid types and thread counts, explicit
+   overrides, deferred values from multiple sources and unsupported
+   layouts. Compare common cases across runs. Gateway tests require
+   their respective binaries.}
+  {Correct requests preserve class and samples. Explicit decoder errors
+   remain visible. Automatic routing honors supported layouts and the
+   available gateway version. Missing required backends are reported.}
+\caseplan{NT-14}{Integration and resource stability}
+  {Run the reference corpus with the MATLAB path, automatic selection,
+   original OpenJPEG path and native reader. Run the endurance harness,
+   then the selected repeated timing and isolated memory cases.}
+  {Image digests, stored bytes, order, masks and failure diagnostics agree
+   with the manifest. No MATLAB file descriptors accumulate. Inspect
+   memory trends and repeat noisy performance comparisons.}
+
+\subsection{Acceptance record}
+Record command lines, environment, passing and incomplete counts for
+each run, any exclusions, locations of local logs, bug IDs, rerun
+results and the reviewed revision. Require all selected tests to pass,
+no sanitizer finding and a documented disposition for every new
+uncovered source range. Missing external data, unavailable toolchains
+and tests still awaiting another machine remain visible gaps.
+\end{document}

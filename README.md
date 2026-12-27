@@ -25,6 +25,27 @@ SNIP support. MIE collections can use the documented C8 configuration.
 Run its tests with `runTests(OpenJPEG=encoder, OpenJPEGMex=true)` after building
 the MEX, or omit `OpenJPEGMex` to test the basic executable setup.
 
+## Technical manuals
+
+Run `python manuals/build.py` from the checkout root with Python 3.10+
+and pdfLaTeX on PATH. It builds seven local PDFs in `output/pdf/`.
+The authored LaTeX and build tools are versioned. Review PDFs, test
+reports and reference data stay local.
+
+| Task | Source |
+| --- | --- |
+| Check supported behavior and acceptance criteria | [Software requirements](manuals/NFX-Requirements.tex) |
+| Work with files, images, metadata and collections | [MATLAB API user guide](manuals/NFX-MATLAB-Guide.tex) |
+| Decode image payloads with the standalone C++17 reader | [Native API user guide](manuals/NFX-Native-Guide.tex) |
+| Install MATLAB sources, build optional codecs and compile the manuals | [Build and installation](manuals/NFX-Build.tex) |
+| Verify the MATLAB API and fallback | [MATLAB test plan](manuals/NFX-MATLAB-Test-Plan.tex) |
+| Verify the C++ reader and gateway | [Native test plan](manuals/NFX-Native-Test-Plan.tex) |
+| Reproduce and interpret the measurements | [Unit test coverage](manuals/NFX-Coverage.tex) |
+
+The standard build needs no test reports. To include measured results,
+follow the coverage volume and run `python manuals/build.py --coverage`
+after generating the MATLAB and native reports for the checkout.
+
 ## Example
 
 Run from the repository root. These pixels, dates, and RPC parameters are **synthetic demonstration data**, not a fitted camera model.

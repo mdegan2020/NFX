@@ -21,6 +21,8 @@ IMPLEMENTATION_PLAN.md
 /coverage/
 /coverage-report/
 /artifacts/
+/output/pdf/
+/manuals/__pycache__/
 *.[Nn][Tt][Ff]
 *.[Nn][Ii][Tt][Ff]
 *.nfx-part
