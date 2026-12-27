@@ -43,6 +43,13 @@ classdef AirborneTRETest < NfxTest
             value = nfx.AIMIDB(acquisition_date='20260915120000',location=invalidLocation);
             t.verifyFalse(value.validate().valid);
         end
+        function unsignedIntegerZeroUsesDigits(t)
+            tre = nfx.AIMIDB(acquisition_date='20240229120000');
+            expected = tre.payload();
+            tre.op_num = -0.0;
+            tre.repro_num = -0.0;
+            t.verifyEqual(tre.payload(), expected);
+        end
         function acquisitionDatesFlightsAndSegmentOrder(t)
             value = nfx.AIMIDB(acquisition_date='20260229120000');
             t.verifyFalse(value.validate().valid);

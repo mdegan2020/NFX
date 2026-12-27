@@ -81,6 +81,11 @@ classdef ImageSegment
             end
             if compressedSource
                 obj.source.j2klra = records(selected).payload;
+                % These checks depend only on the headers and declared
+                % length. Leave the actual codestream deferred.
+                [~, ok, status] = readJPEG2000Profile(source.entry, ...
+                    obj.source.j2klra, source.entry.location.dataLength);
+                if ~ok, return; end
                 obj.store = obj.store.withoutJPEG2000();
             end
             report = obj.validateStructure(); ok = report.valid;
@@ -1759,9 +1764,7 @@ classdef ImageSegment
                 threshold = max(0, options.MemoryWarningBytes - 2 * metadata);
                 [obj, ok, status] = obj.prepareIndex(options.MaxBytes, threshold);
             end
-            coverage = mergeReport(unknownTREReport(obj.store.records), ...
-                securityDocumentReport(obj.store.records, ''), '');
-            status.metadata_complete = nfx.internal.metadataComplete(coverage);
+            status = obj.readCoverage(status);
         end
         function [obj, ok, status] = read(obj, options)
             %READ - Retain pixels from this segment's deferred source
@@ -1787,7 +1790,6 @@ classdef ImageSegment
                 options.JPEG2000Threads
             end
             status = nfx.internal.readStatus(); ok = false;
-            status.pixels_complete = obj.pixelsLoaded;
             [decoder, validDecoder] = nfx.internal.readerOptions( ...
                 options, nfx.internal.sourceDecoder(obj.source));
             if ~nfx.internal.validReadLimit(options.MaxPixels) || ...
@@ -1796,63 +1798,14 @@ classdef ImageSegment
                     ~validDecoder
                 status.code = 'InvalidInput';
                 status.message = ['Read limits must be positive finite double integers; ' ...
-                    'MemoryWarningBytes must be nonnegative (Inf allowed). Check decoder options.']; return
-            end
-            if isempty(obj.source.path)
-                coverage = unknownTREReport(obj.store.records);
-                coverage = mergeReport(coverage, ...
-                    securityDocumentReport(obj.store.records, ''), '');
-                status.metadata_complete = nfx.internal.metadataComplete(coverage);
-                status.pixels_complete = obj.pixelsLoaded;
-                ok = true; return
-            end
-            source = obj.source;
-            [~, samples, ok, status] = nfx.internal.imageShape(source.entry);
-            status.pixels_complete = false;
-            if ~ok, return; end
-            if samples > options.MaxPixels
-                ok = false; status.code = 'ResourceLimit';
-                status.message = sprintf('Image requires %.0f samples; MaxPixels is %.0f.', ...
-                    samples, options.MaxPixels);
-                status.path = source.path; status.index = source.index; return
-            end
-            if source.entry.location.dataLength <= options.MaxBytes
-                if ~strcmp(source.entry.layout.ic, 'C8') && ...
-                        strcmp(decoder.backend, 'native') && ~nfx.internal.hasNativeReader()
-                    ok = false; status.code = 'MissingDependency';
-                    status.path = source.path; status.index = source.index;
-                    status.message = 'Run buildNativeReader or select Backend="matlab".';
-                    return
-                end
-                [retained, workspace] = nfx.internal.imageReadMemory(obj, 1, decoder);
-                nfx.internal.warnMemory(retained + workspace, options.MemoryWarningBytes);
-            end
-            [bytes, ok, status] = nfx.internal.loadImageSource(source, options.MaxBytes);
-            if ~ok, status.pixels_complete = false; return; end
-            entry = source.entry; entry.location.dataOffset = 0;
-            snapshot = nfx.JPEG2000.empty(1, 0);
-            jpeg = nfx.LosslessJPEG.empty(1, 0);
-            if strcmp(entry.layout.ic, 'C8')
-                [snapshot, decodedPixels, ok, status] = nfx.JPEG2000.restoreRead( ...
-                    bytes, entry, obj.tre_records, options.MaxPixels, ...
-                    decoder.jpeg2000Backend, decoder.jpeg2000Threads);
-            elseif nfx.internal.isLosslessJPEG(entry.layout.ic)
-                [jpeg, decodedPixels, ok, status] = nfx.LosslessJPEG.restoreRead( ...
-                    bytes, entry, options.MaxPixels, decoder);
+                    'MemoryWarningBytes must be nonnegative (Inf allowed). Check decoder options.'];
+            elseif isempty(obj.source.path)
+                ok = true;
             else
-                [decodedPixels, ok, status] = nfx.internal.readNC( ...
-                    bytes, entry, source.frames, options.MaxPixels, decoder);
+                [obj, ok, status] = obj.loadDeferred(options, decoder);
+                if ok, return; end
             end
-            status.path = source.path; status.index = source.index;
-            status.scope = 'image'; status.pixels_complete = false;
-            if ~isnan(status.offset)
-                status.offset = status.offset + source.entry.location.dataOffset;
-            end
-            if ~ok, return; end
-            [obj, ok, status] = obj.retainPixels(decodedPixels, snapshot, jpeg, status);
-            if ~ok && isnan(status.offset)
-                status.offset = source.entry.location.dataOffset;
-            end
+            status = obj.readCoverage(status);
         end
         function [values, ok, status] = readRegion(obj, options)
             %READREGION - Return a chip or a JPEG2000 resolution level
@@ -1888,11 +1841,7 @@ classdef ImageSegment
             end
             [values, ok, status] = readImageRegion(obj.source, obj.pixels, ...
                 obj.compressed, options);
-            coverage = unknownTREReport(obj.store.records);
-            coverage = mergeReport(coverage, ...
-                securityDocumentReport(obj.store.records, ''), '');
-            status.metadata_complete = nfx.internal.metadataComplete(coverage);
-            status.pixels_complete = obj.pixelsLoaded;
+            status = obj.readCoverage(status);
         end
         function disp(obj)
             %DISP - Display image summaries without triggering pixel reads
@@ -2243,11 +2192,15 @@ classdef ImageSegment
 
         function hint = treLayout(obj) %#codegen
             %treLayout - Capture imported metadata placement without pixels
-            hint = obj.store.layoutHint();
+            % The imported partition counts the derived J2KLRA as well.
+            snapshots = effectiveStore(obj);
+            hint = snapshots.layoutHint();
         end
         function obj = restoreTRELayout(obj, hint) %#codegen
             %restoreTRELayout - Reuse placement only for unchanged snapshots
-            obj.store = obj.store.restoreLayout(hint);
+            snapshots = effectiveStore(obj);
+            snapshots = snapshots.restoreLayout(hint);
+            obj.store = snapshots.withoutJPEG2000();
         end
         function report = validateStructure(obj, separateTiming) %#codegen
             %validateStructure - Check storage before resolving metadata contexts
@@ -2330,6 +2283,61 @@ classdef ImageSegment
         end
     end
     methods (Access = private)
+        function status = readCoverage(obj, status)
+            coverage = mergeReport(unknownTREReport(obj.store.records), ...
+                securityDocumentReport(obj.store.records, ''), '');
+            status.metadata_complete = nfx.internal.metadataComplete(coverage);
+            status.pixels_complete = obj.pixelsLoaded;
+        end
+        function [obj, ok, status] = loadDeferred(obj, options, decoder)
+            source = obj.source;
+            [~, samples, ok, status] = nfx.internal.imageShape(source.entry);
+            status.pixels_complete = false;
+            if ~ok, return; end
+            if samples > options.MaxPixels
+                ok = false; status.code = 'ResourceLimit';
+                status.message = sprintf('Image requires %.0f samples; MaxPixels is %.0f.', ...
+                    samples, options.MaxPixels);
+                status.path = source.path; status.index = source.index; return
+            end
+            if source.entry.location.dataLength <= options.MaxBytes
+                if ~strcmp(source.entry.layout.ic, 'C8') && ...
+                        strcmp(decoder.backend, 'native') && ~nfx.internal.hasNativeReader()
+                    ok = false; status.code = 'MissingDependency';
+                    status.path = source.path; status.index = source.index;
+                    status.message = 'Run buildNativeReader or select Backend="matlab".';
+                    return
+                end
+                [retained, workspace] = nfx.internal.imageReadMemory(obj, 1, decoder);
+                nfx.internal.warnMemory(retained + workspace, options.MemoryWarningBytes);
+            end
+            [bytes, ok, status] = nfx.internal.loadImageSource(source, options.MaxBytes);
+            if ~ok, status.pixels_complete = false; return; end
+            entry = source.entry; entry.location.dataOffset = 0;
+            snapshot = nfx.JPEG2000.empty(1, 0);
+            jpeg = nfx.LosslessJPEG.empty(1, 0);
+            if strcmp(entry.layout.ic, 'C8')
+                [snapshot, decodedPixels, ok, status] = nfx.JPEG2000.restoreRead( ...
+                    bytes, entry, obj.tre_records, options.MaxPixels, ...
+                    decoder.jpeg2000Backend, decoder.jpeg2000Threads);
+            elseif nfx.internal.isLosslessJPEG(entry.layout.ic)
+                [jpeg, decodedPixels, ok, status] = nfx.LosslessJPEG.restoreRead( ...
+                    bytes, entry, options.MaxPixels, decoder);
+            else
+                [decodedPixels, ok, status] = nfx.internal.readNC( ...
+                    bytes, entry, source.frames, options.MaxPixels, decoder);
+            end
+            status.path = source.path; status.index = source.index;
+            status.scope = 'image'; status.pixels_complete = false;
+            if ~isnan(status.offset)
+                status.offset = status.offset + source.entry.location.dataOffset;
+            end
+            if ~ok, return; end
+            [obj, ok, status] = obj.retainPixels(decodedPixels, snapshot, jpeg, status);
+            if ~ok && isnan(status.offset)
+                status.offset = source.entry.location.dataOffset;
+            end
+        end
         function [obj, ok, status] = retainPixels(obj, decodedPixels, snapshot, jpeg, status)
             %retainPixels - Recheck original and edited headers before committing
             source = obj.source;

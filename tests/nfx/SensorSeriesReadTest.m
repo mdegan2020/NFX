@@ -124,6 +124,24 @@ classdef SensorSeriesReadTest < NfxTest
             t.verifyEqual(again.time_stamped_data, decoded.time_stamped_data, AbsTol=0);
         end
 
+        function shortenedSeriesChecksRemovedUncertaintyTarget(t)
+            decoded = nfx.SENSRB.deserialize(interleavedSensor().payload());
+            decoded.time_stamped_data(1) = nfx.SENSRB.timeSeries( ...
+                '10a', [1 2 2], [10 20 21]);
+            report = decoded.validate();
+            t.verifyFalse(report.valid);
+            t.verifyTrue(any(strcmp({report.issues.id}, 'UncertaintyIndex')));
+            % The first uncertainty referred to the deleted fourth sample.
+            decoded.uncertainty_data(1) = [];
+            payload = decoded.payload();
+            parsed = inspectSENSRB(payload);
+            t.verifyEqual({parsed.series.type}, {'10a', '10b'});
+            t.verifyEqual(strtrim(parsed.uncertainties(1).first), '12c1.3');
+            [again, ok, status] = nfx.SENSRB.deserialize(payload);
+            t.assertTrue(ok, status.message);
+            verifyNumericSeries(t, again.time_stamped_data, decoded.time_stamped_data);
+        end
+
         function typeReorderingInvalidatesImportedLayout(t)
             decoded = nfx.SENSRB.deserialize(interleavedSensor().payload());
             decoded.uncertainty_data = decoded.uncertainty_data([]);
@@ -165,6 +183,145 @@ classdef SensorSeriesReadTest < NfxTest
             t.verifyEqual(decoded.physicalRecords(), records);
         end
 
+        function continuationHasOnlyReferenceAndOverflow(t)
+            records = manyGroups().physicalRecords();
+            t.assertNumElements(records, 2);
+            % Modules 1-4 absent, 5-6 repeated, 7-11 absent, then two
+            % complete 10a groups in module 12 and no modules 13-15.
+            expected = ['NNNN000000000000----------------' ...
+                '+40.0000000-105.000000000000001000' repmat('0', 1, 24) ...
+                'NNNN000210a0001000000000100000000100' ...
+                '10a0001000000000101000000101' '00000000'];
+            t.verifyEqual(records(2).payload, uint8(expected));
+        end
+
+        function malformedAttachmentReturnsNoPartialSeries(t)
+            records = manyGroups().physicalRecords();
+            for invalid = {[], struct(), records([]), records.', ...
+                    rmfield(records, 'payload')}
+                rejectGroup(t, invalid{1}, 'InvalidPayload');
+            end
+            bad = records;
+            bad(2).tag = 'RPC00B';
+            rejectGroup(t, bad, 'InvalidPayload');
+            bad(2).tag = "SENSRB";
+            rejectGroup(t, bad, 'InvalidPayload');
+            bad = records;
+            bad(1).payload = uint8('Y');
+            rejectGroup(t, bad, 'TruncatedPayload');
+            bad = records;
+            bad(2).payload = bad(2).payload(1:end-1);
+            rejectGroup(t, bad, 'TruncatedPayload');
+            rejectGroup(t, [records(1) records(1)], 'MissingContext');
+            % A syntactically valid continuation cannot be appended to a
+            % short first record whose samples fit in one instance.
+            rejectGroup(t, [fixtureSensor().physicalRecords() records(2)], ...
+                'InvalidContinuation');
+        end
+
+        function invalidSensorMetadataAndContext(t)
+            records = manyGroups().physicalRecords();
+            bad = records;
+            bad(1).payload(2:26) = uint8(blanks(25));
+            rejectGroup(t, bad, 'InvalidMetadata');
+            bad = records;
+            bad(2).payload(34) = uint8('3');
+            rejectGroup(t, bad, 'NoncanonicalPayload');
+            bad = records;
+            bad(2).payload(99:101) = uint8('99x');
+            rejectGroup(t, bad, 'InvalidField');
+        end
+
+        function exponentialRoundingAcrossOneIsStable(t)
+            sensor = fullSensor();
+            sensor.transform_param(1:2) = [0.99999999 -0.9999999];
+            sensor.uncertainty_data = [ ...
+                nfx.SENSRB.uncertainty('06a', 0.999999), ...
+                nfx.SENSRB.uncertainty('06a', -0.99999, '06b')];
+            payload = sensor.payload();
+            out = inspectSENSRB(payload);
+            t.verifyEqual({out.uncertainties.literal}, {'1.00000E00', '-1.0000E00'});
+            t.verifyEqual(out.fields.i04l, '1.0000000E00');
+            t.verifyEqual(out.fields.i04m, '-1.000000E00');
+            [copy, ok, status] = nfx.SENSRB.deserialize(payload);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.payload(), payload);
+            t.verifyEqual(copy.transform_param(1:2), [1 -1]);
+        end
+
+        function twoDigitExponentLimits(t)
+            for polarity = [-1 1]
+                sensor = fullSensor();
+                sensor.transform_param(1) = polarity * 1e-99;
+                sensor.uncertainty_data = ...
+                    nfx.SENSRB.uncertainty('06a', polarity * 1e-99, '06b');
+                payload = sensor.payload();
+                [copy, ok, status] = nfx.SENSRB.deserialize(payload);
+                t.assertTrue(ok, status.message);
+                t.verifyEqual(copy.payload(), payload);
+                t.verifyEqual(copy.transform_param(1), polarity * 1e-99);
+                t.verifyEqual(copy.uncertainty_data.uncertainty_value, polarity * 1e-99);
+
+                % Reducing precision to a single digit would mask E-100.
+                outside = polarity * 9.6e-100;
+                sensor.uncertainty_data = nfx.SENSRB.uncertainty('06a', outside, '06b');
+                t.verifyFalse(sensor.validate().valid);
+                sensor.uncertainty_data = nfx.SENSRB.uncertainty('06a', 0.5);
+                sensor.transform_param(1) = outside;
+                t.verifyFalse(sensor.validate().valid);
+                sensor.transform_param(1) = 1;
+                sensor.radial_distort_1 = outside;
+                t.verifyFalse(sensor.validate().valid);
+            end
+        end
+
+        function orientationMustSurviveFieldRounding(t)
+            % These values satisfy the tolerance as supplied, but exceed
+            % it when read back from ten-byte BCS-N fields.
+            sensor = fullSensor();
+            q = -0.500000249;
+            t.assertLessThan(abs(4 * q^2 - 1), 1e-6);
+            sensor.attitude_q1 = q; sensor.attitude_q2 = q;
+            sensor.attitude_q3 = q; sensor.attitude_q4 = q;
+            report = sensor.validate();
+            t.verifyTrue(any(strcmp({report.issues.id}, 'QuaternionNorm')));
+            t.verifyError(@() sensor.payload(), 'nfx:Invalid');
+
+            sensor = fullSensor();
+            x = 0.9999997114;
+            t.assertLessThan(sqrt(3) * (1 - x^2), 1e-6);
+            sensor.icx_north_or_x = -x;
+            sensor.icy_east_or_y = -x;
+            sensor.icz_down_or_z = x;
+            report = sensor.validate();
+            t.verifyTrue(any(strcmp({report.issues.id}, 'AttitudeBasis')));
+            t.verifyError(@() sensor.payload(), 'nfx:Invalid');
+
+            sensor.icx_north_or_x = -1;
+            sensor.icy_east_or_y = -1;
+            sensor.icz_down_or_z = 1;
+            raw = sensor.payload();
+            [copy, ok, status] = nfx.SENSRB.deserialize(raw);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.payload(), raw);
+        end
+
+        function malformedTransformAndPixelTypes(t)
+            records = fullSensor().physicalRecords();
+            % Modules 1 through 4 precede TRANSFORM_PARAMS at byte 492.
+            t.assertEqual(records.payload(492), uint8('6'));
+            for count = '137'
+                bad = records;
+                bad.payload(492) = uint8(count);
+                rejectGroup(t, bad, 'InvalidCount');
+            end
+            % One pixel-reference set of type 10a with two samples.
+            pos = strfind(char(records.payload), '0110a0002');
+            t.assertNumElements(pos, 1);
+            records.payload(pos+2:pos+4) = uint8('99x');
+            rejectGroup(t, records, 'InvalidField');
+        end
+
         function distinctAttachmentsAreNeverMerged(t)
             first = manyGroups(); second = first;
             second.sensor = 'SECOND SENSOR';
@@ -179,6 +336,13 @@ classdef SensorSeriesReadTest < NfxTest
             t.verifyEqual(b.physicalRecords(), second.physicalRecords());
         end
     end
+end
+
+function rejectGroup(t, records, reason)
+    [decoded, ok, status] = nfx.SENSRB.deserializeRecords(records);
+    t.verifyFalse(ok);
+    t.verifyEqual(status.code, reason);
+    t.verifyEqual(decoded, nfx.SENSRB());
 end
 
 function sensor = sixSeries()

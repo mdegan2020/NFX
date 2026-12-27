@@ -720,11 +720,7 @@ classdef File
                 [obj, ok, status] = obj.prepareIndexes(indices, options.MaxBytes, ...
                     options.MemoryWarningBytes);
             end
-            if obj.contextPending, report = obj.validateReadStructure();
-            else, report = obj.validate();
-            end
-            status.metadata_complete = nfx.internal.metadataComplete(report);
-            status.context_complete = obj.context_complete;
+            status = obj.readCoverage(status);
         end
         function [obj, ok, status] = readAll(obj, options)
             %readAll - Return a file value retaining every image's pixels
@@ -772,68 +768,19 @@ classdef File
                 options.JPEG2000Backend
                 options.JPEG2000Threads
             end
-            status = nfx.internal.readStatus(); ok = false;
-            status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
-            [~, validDecoder] = nfx.internal.readerOptions(options);
-            if ~nfx.internal.validImageSelection(indices) || ...
-                    any(indices > numel(obj.imageValues)) || ...
-                    ~nfx.internal.validReadLimit(options.MaxPixels) || ...
-                    ~nfx.internal.validReadLimit(options.MaxBytes) || ...
-                    ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes) || ...
-                    ~validDecoder
-                status.code = 'InvalidInput';
-                status.message = ['Supply existing distinct image indices, positive read limits, ' ...
-                    'nonnegative MemoryWarningBytes (Inf allowed), and valid decoder options.'];
-                return
-            end
-            decoders = repmat(nfx.internal.readerDefaults(), 1, numel(obj.imageValues));
-            for k = indices
-                decoders(k) = obj.imageValues(k).readDecoder(options);
-            end
-            [retained, workspace, samples, encoded, groups] = ...
-                nfx.internal.imageReadMemory(obj.imageValues, indices, decoders);
-            if samples > options.MaxPixels || encoded > options.MaxBytes
-                status.code = 'ResourceLimit';
-                status.message = sprintf(['Selected read retains %.0f samples (MaxPixels %.0f) ' ...
-                    'and loads %.0f encoded bytes (MaxBytes %.0f).'], ...
-                    samples, options.MaxPixels, encoded, options.MaxBytes); return
-            end
-            if encoded > 0
-                metadata = obj.header.fl - sum([obj.imageValues.li]);
-                nfx.internal.warnMemory(retained + workspace + 2 * metadata, ...
-                    options.MemoryWarningBytes);
-            end
-            candidate = obj;
-            % Each deferred image owns its decoder preferences, including
-            % when assembled from a different file. Forward explicit choices.
-            options.MemoryWarningBytes = Inf;
-            args = namedargs2cell(options);
-            for g = 1:numel(groups)
-                selected = groups{g};
-                k = selected(1);
-                if isscalar(selected)
-                    [loaded, ok, status] = candidate.imageValues(k).read(args{:});
-                    if ~ok, status.index = k; return; end
-                else
-                    [loaded, ok, status] = candidate.imageValues(selected).readWavelets( ...
-                        options, decoders(k).jpeg2000Threads);
-                    if ~ok, status.index = selected(status.index); return; end
+            [candidate, ok, status] = obj.loadSelection(indices, options);
+            if ok
+                [status, report] = candidate.readCoverage(nfx.internal.readStatus());
+                if report.valid
+                    obj = candidate;
+                    return
                 end
-                candidate.imageValues(selected) = loaded;
+                ok = false;
+                status.code = 'MalformedFile';
+                status.message = report.issues(1).message;
             end
-            if candidate.contextPending, report = candidate.validateReadStructure();
-            else, report = candidate.validate();
-            end
-            if ~report.valid
-                ok = false; status.code = 'MalformedFile';
-                status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
-                status.message = report.issues(1).message; return
-            end
-            obj = candidate; ok = true;
-            status = nfx.internal.readStatus();
-            status.context_complete = obj.context_complete;
-            status.metadata_complete = nfx.internal.metadataComplete(report);
-            status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
+            % A failed selection commits no images, even if some decoded.
+            status = obj.readCoverage(status);
         end
         function value = get.header(obj) %#codegen
             %get.header - Derive structural metadata for the complete file
@@ -1133,6 +1080,64 @@ classdef File
         end
     end
     methods (Access = private)
+        function [status, report] = readCoverage(obj, status)
+            % Keep the failure location and report completeness of this file.
+            report = validateCore(obj, false, ~obj.contextPending);
+            status.metadata_complete = nfx.internal.metadataComplete(report);
+            status.context_complete = obj.context_complete;
+            status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
+        end
+        function [obj, ok, status] = loadSelection(obj, indices, options)
+            % Work on a candidate value until all requested images succeed.
+            status = nfx.internal.readStatus(); ok = false;
+            [~, validDecoder] = nfx.internal.readerOptions(options);
+            if ~nfx.internal.validImageSelection(indices) || ...
+                    any(indices > numel(obj.imageValues)) || ...
+                    ~nfx.internal.validReadLimit(options.MaxPixels) || ...
+                    ~nfx.internal.validReadLimit(options.MaxBytes) || ...
+                    ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes) || ...
+                    ~validDecoder
+                status.code = 'InvalidInput';
+                status.message = ['Supply existing distinct image indices, positive read limits, ' ...
+                    'nonnegative MemoryWarningBytes (Inf allowed), and valid decoder options.'];
+                return
+            end
+            decoders = repmat(nfx.internal.readerDefaults(), 1, numel(obj.imageValues));
+            for k = indices
+                decoders(k) = obj.imageValues(k).readDecoder(options);
+            end
+            [retained, workspace, samples, encoded, groups] = ...
+                nfx.internal.imageReadMemory(obj.imageValues, indices, decoders);
+            if samples > options.MaxPixels || encoded > options.MaxBytes
+                status.code = 'ResourceLimit';
+                status.message = sprintf(['Selected read retains %.0f samples (MaxPixels %.0f) ' ...
+                    'and loads %.0f encoded bytes (MaxBytes %.0f).'], ...
+                    samples, options.MaxPixels, encoded, options.MaxBytes); return
+            end
+            if encoded > 0
+                metadata = obj.header.fl - sum([obj.imageValues.li]);
+                nfx.internal.warnMemory(retained + workspace + 2 * metadata, ...
+                    options.MemoryWarningBytes);
+            end
+            % Each deferred image owns its decoder preferences, including
+            % when assembled from a different file. Forward explicit choices.
+            options.MemoryWarningBytes = Inf;
+            args = namedargs2cell(options);
+            for g = 1:numel(groups)
+                selected = groups{g};
+                k = selected(1);
+                if isscalar(selected)
+                    [loaded, ok, status] = obj.imageValues(k).read(args{:});
+                    if ~ok, status.index = k; return; end
+                else
+                    [loaded, ok, status] = obj.imageValues(selected).readWavelets( ...
+                        options, decoders(k).jpeg2000Threads);
+                    if ~ok, status.index = selected(status.index); return; end
+                end
+                obj.imageValues(selected) = loaded;
+            end
+            ok = true;
+        end
         function [obj, ok, status] = prepareIndexes(obj, indices, budget, threshold)
             % Commit only after the complete selection succeeds.
             status = nfx.internal.readStatus();

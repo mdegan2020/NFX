@@ -5,7 +5,8 @@ function value = waveletBackend(preference, region)
     if strcmp(value, 'auto') || strcmp(value, 'native')
         if nfx.internal.hasNativeReader()
             value = 'native';
-        elseif nfx.internal.hasOpenJPEGMex() && (~region || nfx.internal.hasOpenJPEGRegions())
+        elseif (~region && nfx.internal.hasOpenJPEGMex()) || ...
+                (region && nfx.internal.hasOpenJPEGRegions())
             value = 'mex';
         elseif strcmp(value, 'auto')
             value = 'matlab';

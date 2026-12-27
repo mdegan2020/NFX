@@ -76,6 +76,9 @@ classdef PublishedTREBoundaryTest < NfxTest
             t.assertTrue(ok, status.message);
             t.verifyEqual({copy.components.component_id}, {'C', 'D'});
             tre.components = repmat(second, 1, 20);
+            for k = 1:20
+                tre.components(k).component_id = sprintf('C%02d', k);
+            end
             roundTrip(t, tre);
             tre.components(2).component_index_type = 1;
             tre.components(2).ish_index = 1;

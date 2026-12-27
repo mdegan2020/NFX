@@ -6,6 +6,10 @@ function [bytes, valid] = treNumber(number, width, places, ...
     if valid || ~isfinite(number)
         return
     end
+    % MATLAB preserves the sign bit of -0 when formatting an integer.
+    if ~signed && ~exponential && places == 0 && number == 0
+        number = 0;
+    end
     if exponential
         if signed
             word = sprintf('%+.*E', places, number);

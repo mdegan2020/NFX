@@ -1,7 +1,8 @@
 classdef DeferredReadTest < NfxTest
     properties (TestParameter)
         selection = {[1 2], [2 1], 2}
-        invalidSelection = {0, -1, 1.5, [1 1], [1; 2], true, single(1), 4, NaN}
+        invalidSelection = {0, -1, 1.5, [1 1], [1; 2], true, single(1), ...
+            4, NaN, zeros(0, 1), zeros(0, 2), zeros(2, 0)}
         pixelType = {'uint8', 'uint16'}
         incompleteTag = {'UNKNWN', 'SECURA'}
     end
@@ -155,10 +156,26 @@ classdef DeferredReadTest < NfxTest
             t.assertTrue(ok, status.message); t.verifyTrue(all([loaded.images.pixelsLoaded]));
         end
         function invalidSelectionReturnsDefault(t, invalidSelection)
-            [~, filename] = makeFile(t.folder, 'uint8');
+            [source, filename] = makeFile(t.folder, 'uint8');
             [file, ok, status] = nfx.File.read(filename, readSegment=invalidSelection);
             t.verifyFalse(ok); t.verifyEqual(status.code, 'InvalidInput');
             t.verifyEmpty(file.images);
+            [~, ok, status] = source.readSegment(invalidSelection);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'InvalidInput');
+            [~, ok, status] = source.indexImages(invalidSelection);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'InvalidInput');
+        end
+        function emptyRowAndDefaultSelectionAreValid(t)
+            [~, filename] = makeFile(t.folder, 'uint8');
+            for indices = {[], 1:0}
+                [file, ok, status] = nfx.File.read(filename, readSegment=indices{1});
+                t.assertTrue(ok, status.message);
+                [file, ok, status] = file.readSegment(indices{1});
+                t.assertTrue(ok, status.message);
+                [file, ok, status] = file.indexImages(indices{1});
+                t.assertTrue(ok, status.message);
+                t.verifyFalse(any([file.images.pixelsLoaded]));
+            end
         end
         function conflictingSelectionIsRejected(t)
             [file, ok, status] = nfx.File.read('unused', readAll=true, readSegment=1);
@@ -234,7 +251,26 @@ classdef DeferredReadTest < NfxTest
             t.verifyTrue(loaded.pixelsLoaded);
             [~, ok, status] = loaded.read();
             t.assertTrue(ok, status.message); t.verifyFalse(status.metadata_complete);
+            [~, ok, status] = loaded.read(Backend='bad');
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'InvalidInput');
+            t.verifyFalse(status.metadata_complete); t.verifyTrue(status.pixels_complete);
+            [~, ok, status] = file.images.read(MaxPixels=1);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'ResourceLimit');
+            t.verifyFalse(status.metadata_complete); t.verifyFalse(status.pixels_complete);
+            [~, ok, status] = file.readAll(MaxPixels=1);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'ResourceLimit');
+            t.verifyFalse(status.metadata_complete); t.verifyFalse(status.pixels_complete);
+            [~, ok, status] = nfx.File.read(filename, readAll=true, MaxPixels=1);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'ResourceLimit');
+            t.verifyFalse(status.metadata_complete);
             delete(filename);
+            [~, ok, status] = file.images.read();
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'IOError');
+            t.verifyFalse(status.metadata_complete); t.verifyEqual(status.path, filename);
+            [same, ok, status] = file.readSegment(1);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'IOError');
+            t.verifyFalse(status.metadata_complete); t.verifyEqual(status.path, filename);
+            t.verifyEqual(status.index, 1); t.verifyFalse(same.images.pixelsLoaded);
             [~, ok, status] = file.images.index();
             t.verifyFalse(ok); t.verifyEqual(status.code, 'IOError');
             t.verifyFalse(status.metadata_complete);

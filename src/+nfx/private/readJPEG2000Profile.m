@@ -15,7 +15,7 @@ function [profile, ok, status] = readJPEG2000Profile(entry, payload, byteCount)
     [expected, comrat, valid] = jpeg2000Metadata(profile, l.bands, samples, byteCount);
     if ~valid || ~isequal(expected, payload) || ~strcmp(comrat, l.comrat)
         status.code = 'MalformedFile';
-        status.message = 'Stored J2KLRA or COMRAT disagrees with the codestream.';
+        status.message = 'J2KLRA or COMRAT disagrees with the image layout or codestream length.';
         return
     end
     ok = true;

@@ -18,7 +18,8 @@ function [pixels, ok, status] = nativeRead(operation, varargin)
         if nfx.internal.isAllocationFailure(exception)
             status.code = 'ResourceLimit';
         elseif ~any(strcmp(exception.identifier, ...
-                {'MATLAB:invalidMEXFile', 'MATLAB:UndefinedFunction'}))
+                {'MATLAB:invalidMEXFile', 'MATLAB:mex:ErrInvalidMEXFile', ...
+                 'MATLAB:UndefinedFunction'}))
             status.code = 'MalformedFile';
         end
         status.message = ['Native image read failed. ' exception.message];

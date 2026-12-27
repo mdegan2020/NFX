@@ -20,7 +20,7 @@ classdef AdditionalTRETest < NfxTest
                 nfx.ENGRDA.entry('D', -1.5) ...
                 nfx.ENGRDA.entry('C', pair) ...
                 nfx.ENGRDA.entry('S', int16([-2 256])) ...
-                nfx.ENGRDA.entry('T', ['X' char(10)], 'NA') ...
+                nfx.ENGRDA.entry('T', ['X' newline], 'NA') ...
                 nfx.ENGRDA.entry('B', uint8([0 128 255]))];
             entries(6).engtyp = 'B';
             expected = [uint8(['Sensor' repmat(' ', 1, 14) '006']) ...
@@ -44,6 +44,54 @@ classdef AdditionalTRETest < NfxTest
             t.verifyFalse(ok);
         end
 
+        function engineeringBinaryMatricesPreserveAllBits(t)
+            % Appendix N, row-major complex IEEE pairs, binary64 and int16.
+            z = complex(single([1 2 3; 4 5 6]), single([-1 -2 -3; -4 -5 -6]));
+            bits = [bitshift(uint64(1), 63), ...
+                bitor(bitshift(uint64(hex2dec('7FF80000')), 32), uint64(37))];
+            d = typecast(bits, 'double');
+            s = int16([-32768 0; -2 32767; 1 -1]);
+            tre = nfx.ENGRDA(resrc='SCOPE', redata=[ ...
+                nfx.ENGRDA.entry('IQ', z), nfx.ENGRDA.entry('Sample', d), ...
+                nfx.ENGRDA.entry('X', s)]);
+            expected = [uint8(['SCOPE' blanks(15) '00302IQ00030002C8UD00000006']) ...
+                uint8([63 128 0 0 191 128 0 0 64 0 0 0 192 0 0 0 ...
+                    64 64 0 0 192 64 0 0 64 128 0 0 192 128 0 0 ...
+                    64 160 0 0 192 160 0 0 64 192 0 0 192 192 0 0]) ...
+                uint8('06Sample00020001R8UD00000002') ...
+                uint8([128 0 0 0 0 0 0 0 127 248 0 0 0 0 0 37]) ...
+                uint8('01X00020003S2UD00000006') ...
+                uint8([128 0 0 0 255 254 127 255 0 1 255 255])];
+            t.verifyEqual(tre.payload(), expected);
+            [copy, ok, status] = nfx.ENGRDA.deserialize(expected);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.engln, [2 6 1]);
+            t.verifyEqual(copy.engdatc, [6 2 6]);
+            t.verifyEqual(nfx.ENGRDA.values(copy.redata(1), z(1)), z);
+            data = nfx.ENGRDA.values(copy.redata(2), 0);
+            t.verifyEqual(typecast(data, 'uint64'), bits);
+            t.verifyEqual(nfx.ENGRDA.values(copy.redata(3), int16(0)), s);
+            t.verifyEqual(copy.payload(), expected);
+        end
+
+        function engineeringFailuresPreservePrototypeComplexity(t)
+            p = complex(single(1), single(-1));
+            entry = nfx.ENGRDA.entry('IQ', p);
+            for bad = {0, NaN, 1.5, 2, 10000}
+                entry.engmtxc = bad{1};
+                [v, ok, status] = nfx.ENGRDA.values(entry, p);
+                t.verifyFalse(ok);
+                t.verifyEqual(status.code, 'InvalidInput');
+                t.verifyClass(v, 'single');
+                t.verifySize(v, [0 0]);
+                t.verifyFalse(isreal(v));
+            end
+            entry.engmtxc = 1;
+            entry.engdts = uint8(8);
+            [~, ok] = nfx.ENGRDA.values(entry, p);
+            t.verifyFalse(ok);
+        end
+
         function engineeringRejectsUnsupportedComplexIntegers(t)
             value = complex(int16(2), int16(-1));
             t.verifyError(@() nfx.ENGRDA.entry('X', value), 'nfx:EngineeringType');
@@ -52,6 +100,17 @@ classdef AdditionalTRETest < NfxTest
             t.verifyFalse(ok);
             t.verifyEmpty(data);
             t.verifyEqual(status.code, 'InvalidInput');
+        end
+
+        function engineeringRejectsComplexRawBytes(t)
+            entry = nfx.ENGRDA.entry('Raw', uint16([1 2]));
+            entry.engdata = complex(entry.engdata, uint8(1:4));
+            [data, ok, status] = nfx.ENGRDA.values(entry, uint16(0));
+            t.verifyFalse(ok);
+            t.verifyEmpty(data);
+            t.verifyEqual(status.code, 'InvalidInput');
+            t.verifyError(@() nfx.ENGRDA(resrc='Signals', redata=entry), 'nfx:Bytes');
+            t.verifyError(@() nfx.DESSegment(entry.engdata), 'nfx:Bytes');
         end
 
         function charAndStringBlanksHaveIdenticalMeaning(t)
@@ -366,6 +425,34 @@ classdef AdditionalTRETest < NfxTest
                 pq_condition='Bad');
             t.verifyTrue(hasIssue(file.replaceImage(2, quality).validate(), ...
                 'QualityAssociation'));
+        end
+
+        function qualityWavelengthsUseHeaderPrecision(t)
+            file = fileFor('PIXQLA');
+            a = file.images(1);
+            a.header.isubcat = 550.001;
+            b = a;
+            b.header.isubcat = 550.002;
+            file = file.replaceImage(1, a) + b;
+            % Both associated fields encode as 550.00. A blank is invalid.
+            t.verifyTrue(hasIssue(file.validate(), 'QualityWavelengths'));
+            path = fullfile(t.folder, 'quality.ntf');
+            t.verifyError(@() file.write(path), 'nfx:Invalid');
+            t.verifyFalse(isfile(path));
+            q = file.images(2);
+            q.header.isubcat = 550.003;
+            file = file.replaceImage(2, q);
+            file.write(path);
+            [copy, ok, status] = nfx.File.read(path, readAll=true);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.images(2).header.isubcat, 550);
+
+            % Distinguishable wavelengths require an empty quality field.
+            b.header.isubcat = 550.01;
+            file = file.replaceImage(3, b);
+            t.verifyTrue(hasIssue(file.validate(), 'QualityWavelengths'));
+            q.header.isubcat = NaN;
+            t.verifyTrue(file.replaceImage(2, q).validate().valid);
         end
 
         function qualityCompactFormAndWavelengths(t)

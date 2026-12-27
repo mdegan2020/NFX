@@ -180,9 +180,11 @@ For decoding, `Backend='auto'` (or `JPEG2000Backend` on readers) prefers
 the [native reader](../../native/README.md), then this MEX, then MATLAB.
 Force `'matlab'` for MATLAB or `'mex'` for this adapter. MEX decoding
 defaults to four threads and encoding defaults to one.
-Explicit `'mex'` reports a missing dependency when the binary is
-absent. A broken binary or failed MEX decode is reported without silently
-retrying another backend. Standalone `decode` validates the supported NPJE
+Automatic selection skips absent or unloadable binaries and checks
+the adapter's OpenJPEG 2.5.4 version before decoding. File and segment
+reads with explicit `'mex'` report `MissingDependency` if that check fails.
+An error from a selected decoder ends the read without a retry.
+Standalone `decode` validates the supported NPJE
 or EPJE structure and automatically identifies its progression order.
 
 Rebuild with `buildOpenJPEGMex()` for

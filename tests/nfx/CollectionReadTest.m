@@ -133,6 +133,35 @@ classdef CollectionReadTest < NfxTest
             t.verifyFalse(ok); t.verifyEqual(s.code, 'MalformedFile');
         end
 
+        function failedMemberReadRetainsContextAndMetadataFlags(t)
+            source = fixtureMIECollection();
+            source.blocks(2).image = source.blocks(2).image + nfx.FREESA(7);
+            paths = source.write(t.folder);
+            bytes = readBytes(paths{1});
+            at = strfind(char(bytes), 'FREESA00007');
+            t.assertNumElements(at, 1);
+            bytes(at + (0:5)) = uint8('UNKNWN');
+            putBytes(paths{1}, bytes);
+            [file, ok, s] = nfx.File.read(paths{1});
+            t.assertTrue(ok, s.message);
+            t.assertFalse(s.context_complete);
+            t.assertFalse(s.metadata_complete);
+            [~, ok, s] = file.readAll(MaxPixels=1);
+            t.verifyFalse(ok); t.verifyEqual(s.code, 'ResourceLimit');
+            t.verifyFalse(s.context_complete); t.verifyFalse(s.metadata_complete);
+            [~, ok, s] = file.readSegment(0);
+            t.verifyFalse(ok); t.verifyEqual(s.code, 'InvalidInput');
+            t.verifyFalse(s.context_complete); t.verifyFalse(s.metadata_complete);
+            delete(paths{1});
+            % The unknown TRE belongs to a different image in the file.
+            [same, ok, s] = file.readSegment(1);
+            t.verifyFalse(ok); t.verifyEqual(s.code, 'IOError');
+            t.verifyFalse(s.context_complete); t.verifyFalse(s.metadata_complete);
+            t.verifyFalse(s.pixels_complete); t.verifyFalse(same.context_complete);
+            t.verifyFalse(any([same.images.pixelsLoaded]));
+            t.verifyEqual(s.index, 1); t.verifyEqual(s.path, paths{1});
+        end
+
         function blockErrorsRetainCollectionCoverage(t)
             source = fixtureMIECollection();
             source.blocks(2).image = source.blocks(2).image + nfx.FREESA(7);

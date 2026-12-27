@@ -67,6 +67,12 @@ active for other known records, including file-level SECURA and GEOPSB.
   file can contain up to 250 SECTGA records. In overlapping frame contexts
   SECTGA records combine and later USE00A records override earlier ones.
 - REGPTB and REGPTC require unique point identifiers after ten-byte padding.
+- MITOCA uses one component identifier width and index type for each
+  payload. Component identifiers must be distinct. A look index of
+  `NaN` omits the ID and corners, while zero retains the four corners.
+  Appendix O section O.4.1.6 allows hyphens for missing coordinates.
+  A nonzero volume composite index requires zero-based corner offsets
+  inside the specified rows and columns.
 
 - Metadata encoders do not implement new image codecs or sensor-model
   calculations. IOMAPA and S2EVPA describe conversions; they do not apply
@@ -86,8 +92,14 @@ active for other known records, including file-level SECURA and GEOPSB.
   covariance and positive semidefinite unmodeled covariance, both before
   and after encoding. Full relationships with other model
   records and images are not checked for these older layouts.
-- GeoSDE fields do not add coordinate transformations or complete GeoSDE
-  product validation. BNDPLC retains its existing topology checks.
+- In SNSPSB and SOURCB, omit polygons with an empty polygon list.
+  Each declared polygon has 4 to 999 points. The first and last point
+  may coincide. SNSPSB band and auxiliary IDs are unique within each
+  original scene. SOURCB false origins are unsigned integer metres and
+  a grid zone may be negative. A grid name or nonzero zone needs a grid
+  code. See Appendix P, Tables P-13 and P-14. BNDPLC retains its separate
+  topology checks. Coordinate transformations and complete GeoSDE
+  product validation are outside scope.
 - CCINFA preserves XML or GZIP detail bytes. External XML schemas and GZIP
   content validation remain outside its field decoder.
 - Fixed-format decoders retain the existing canonical-encoding boundary:

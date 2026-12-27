@@ -349,8 +349,9 @@ much data to request. A warning threshold is independent of a hard limit.}
   {The MATLAB API shall support automatic, MATLAB and native routing.
    Codec-specific JPEG2000 options shall allow the separate OpenJPEG
    adapter. Explicit per-call choices shall override retained preferences.
-   Unsupported native layouts shall remain readable through MATLAB where
-   the source implementation supports them.}
+   Automatic selection shall skip missing, unloadable and incompatible
+   gateways and use MATLAB when it supports the operation. A failure
+   after decoding begins shall end the read without a retry.}
 \evidence{MT-09 through MT-16, NT-13 and NT-14.}
 
 \begin{tabularx}{\linewidth}{@{}P{1.58in}Y@{}}
@@ -508,7 +509,7 @@ and outcomes in the test record.
 \trace{MAT-05}{MT-01, MT-07}{ContainerTest, SensorDESHeaderTest}
 \trace{MAT-06}{MT-03}{TREInspectionTest, TREDeserializeTest}
 \trace{MAT-07}{MT-03, MT-13}{UnknownTRETest, OverflowTest}
-\trace{MAT-08}{MT-04, MT-05}{AdditionalTRETest, SpectralTRETest}
+\trace{MAT-08}{MT-04, MT-05}{GeoSDELoopTest, MITOCALayoutTest, AdditionalTRETest}
 \trace{MAT-09}{MT-05}{SensorContinuationTest, SensorSeriesReadTest, SensorVelocityCompatibilityTest}
 \trace{MAT-10}{MT-06, MT-07, MT-08}{RSMSetTest, GLASFileTest, FrameContextTest}
 \trace{MAT-11}{MT-09, MT-13}{FileReadTest, DeferredReadTest}
@@ -524,7 +525,7 @@ and outcomes in the test record.
 \trace{MAT-21}{MT-09, MT-13, NT-13}{ReaderRobustnessTest, NativeReaderTest}
 \trace{MAT-22}{MT-09, MT-12, MT-14}{ReadMemoryTest, ReaderScaleTest}
 \trace{MAT-23}{MT-09, MT-12}{ReadMemoryTest, ImageIndexTest}
-\trace{MAT-24}{MT-11, NT-13, NT-14}{NativeWaveletTest, NativeReaderTest}
+\trace{MAT-24}{MT-11, NT-13, NT-14}{JPEG2000BackendTest, NativeReaderTest}
 \trace{NAT-01}{NT-02, NT-03, NT-05}{reader\_tests.cpp, jpeg\_tests.cpp}
 \trace{NAT-02}{NT-01, NT-02, NT-06}{reader\_tests.cpp, jpeg\_tests.cpp}
 \trace{NAT-03}{NT-03, NT-04, MT-10}{reader\_tests.cpp, NativePixelReaderTest}

@@ -118,9 +118,9 @@ test classes. Append \code{Test.m} to the class stems under \code{tests/nfx}.}
    is valid. Invalid length fields cannot create a writable snapshot.}
 \caseplan{MT-04}{Complex payloads}
   {Run AdditionalTRE, PublishedTRE, PublishedTREBoundary, BNDPLC,
-   SpectralTRE, Illumination and Exploitation. Include optional groups,
-   count-controlled loops, conditional masks, binary floats, engineering
-   descriptors, geographic rings and associated tags.}
+   GeoSDELoop, MITOCALayout, BandMetadata, SpectralTRE, Illumination
+   and Exploitation. Vary counts, component indexes, coordinate
+   placeholders, mask bytes, wavelengths and engineering descriptors.}
   {Wire fields match independent expectations. Count mismatches, illegal
    masks and inconsistent associations fail without dropping unrelated
    metadata. Verify ENGRDA bytes even when a typed interpretation exists.}
@@ -130,10 +130,10 @@ from a generic validation or an apparently plausible decoded object.}
 \caseplan{MT-05}{Sensor series and continuations}
   {Run Sensor, SensorField, SensorContinuation, SensorSeriesRead and
    SensorVelocityCompatibility. Split module 12 across physical SENSRB
-   records. Include repeated type codes, repeated and nonmonotonic
-   timestamps, unrelated records and scanner configurations.}
+   records. Include repeated type codes, nonmonotonic and duplicate
+   times, malformed continuations, attitude rounding and exponent limits.}
   {The logical sensor regroups series by type without reordering samples.
-   Required continuation content survives the rewrite. Level-8
+   Invalid groups return no partial series. Level-8
    Pushbroom and Whiskbroom may omit the complete velocity module.
    Partly supplied velocity and other missing requirements still fail.}
 \caseplan{MT-06}{Geometric models}
@@ -168,8 +168,8 @@ accelerated reads. Check retained state after successes and failures.}
    with both deferred and loaded copies.}
   {All metadata remains accessible without loading pixels. A getter
    leaves the original unchanged. Explicit reads retain samples in the
-   returned value. Changed sources, invalid options and exceeded limits
-   do not produce a partial replacement.}
+   returned value. For source, option or limit failures, verify unchanged
+   samples and completeness flags alongside the failure location.}
 \caseplan{MT-10}{Predictive JPEG and NC}
   {Run LosslessJPEG, MaskedJPEG, NativePixelReader, ImageRegion and
    ReaderRobustness. Compare independent predictor, restart, precision,
@@ -178,13 +178,13 @@ accelerated reads. Check retained state after successes and failures.}
    last partial block and cross-block crops equal complete array slices.
    Invalid entropy or metadata yields a controlled failure.}
 \caseplan{MT-11}{JPEG2000}
-  {Run JPEG2000Read, WaveletRegion, NativeWavelet, OpenJPEG and
-   OpenJPEGMex. Cover both NPJE and EPJE, odd edges, multi-band data,
-   tiles and all six resolution grids. Compare the original CLI, MEX
-   decoder and native reader where available.}
+  {Run JPEG2000Read, JPEG2000Backend, WaveletRegion, NativeWavelet,
+   OpenJPEG and OpenJPEGMex. Cover NPJE and EPJE, odd edges,
+   bands, tiles and six resolution grids. Compare CLI, MATLAB and MEX.
+   Corrupt COMRAT or J2KLRA. Test unavailable adapters under NT-13.}
   {The source digest matches full-resolution samples. Reduced crops
-   match \code{imread} on the original raw stream with the corresponding
-   reduction. The output grid uses both rounded-up source endpoints.}
+   match \code{imread} using both rounded-up endpoints. Metadata reads
+   locate header contradictions at the affected image subheader.}
 \caseplan{MT-12}{Transactional and selective I/O}
   {Check indexed reads against ordinary deferred reads. Measure setup
    and repeated crop costs separately. Exercise validated writes and

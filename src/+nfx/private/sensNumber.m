@@ -5,7 +5,7 @@ function [value,valid,resolution] = sensNumber(number,width,format) %#codegen
     valid = isfinite(number);
     if ~valid, return; end
     if format == 'I'
-        word = sprintf('%0*.0f',width,number);
+        word = sprintf('%0*.0f',width,abs(number));
         valid = number >= 0 && fix(number) == number && numel(word) == width;
         if valid, value = uint8(word); end
         return
@@ -18,14 +18,25 @@ function [value,valid,resolution] = sensNumber(number,width,format) %#codegen
         return
     end
     if format == 'E'
-        for places = width-4:-1:0
+        % Z.4.3.2 requires a decimal point and at most two exponent
+        % digits. Do not round an out-of-range exponent back into range.
+        % Z.5.14.1 substitutions for sigma are applied by the caller.
+        if number ~= 0 && abs(number) < 1e-99
+            valid = false;
+            return
+        end
+        for places = width-4:-1:1
             word = sprintf('%.*E',places,number);
             word = strrep(word,'E+','E');
             marker = find(word == 'E',1);
             digits = word(marker+1:end);
             if startsWith(digits,'-'), digits = digits(2:end); end
             if numel(word) <= width && numel(digits) <= 2
-                value = uint8([repmat(' ',1,width-numel(word)) word]);
+                % Rounding a value just below one can shorten E-01 to
+                % E00. Use the freed byte for a trailing mantissa zero,
+                % so decoding and re-encoding yields the same field.
+                value = uint8([word(1:marker-1) ...
+                    repmat('0', 1, width - numel(word)) word(marker:end)]);
                 return
             end
         end

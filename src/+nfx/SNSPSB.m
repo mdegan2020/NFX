@@ -103,7 +103,7 @@ classdef (Sealed) SNSPSB < nfx.TRE
             end
             obj = nfx.SNSPSB();
             reader = nfx.internal.TREReader(data);
-            [count, reader] = reader.count(2, 144, 99);
+            [count, reader] = reader.count(2, 159, 99);
             entries = repmat(newsensors(), 1, 0);
             for k = 1:count
                 [entry, reader] = readsensors(reader);
@@ -253,6 +253,9 @@ function report = validatesensors(entry, report, reference) %#codegen
     for childK = 1:numel(entry.bands)
         report = validatebands(entry.bands(childK), report, reference);
     end
+    report = addIssue(report, numel(unique([entry.bands.bid])) ~= numel(entry.bands), ...
+        'DuplicateBand', 'bands.bid', ...
+        'Use distinct band identifiers within each original scene.', reference);
     report = addIssue(report, isempty(strtrim(char(entry.unires))), ...
         'Required', 'unires', 'Supply UNIRES.', reference);
     [~, valid] = variableDecimalNumber(entry.rex, 6);
@@ -370,9 +373,14 @@ function report = validatesensors(entry, report, reference) %#codegen
     report = addIssue(report, numel(entry.auxiliary) < 0 || ...
         numel(entry.auxiliary) > 999, ...
         'Count', 'auxiliary', 'Entry count is outside the defined range.', reference);
+    ids = zeros(numel(entry.auxiliary), 20, 'uint8');
     for childK = 1:numel(entry.auxiliary)
         report = validateauxiliary(entry.auxiliary(childK), report, reference);
+        ids(childK, :) = textField(entry.auxiliary(childK).api, 20);
     end
+    report = addIssue(report, size(unique(ids, 'rows'), 1) ~= numel(entry.auxiliary), ...
+        'DuplicateParameter', 'auxiliary.api', ...
+        'Use distinct auxiliary identifiers within each original scene.', reference);
     report = addIssue(report, ~knownPreciseDate(entry.act, 3), ...
         'Metadata', 'act', 'Supply a valid acquisition timestamp with millisecond precision.', reference);
 end
@@ -452,7 +460,8 @@ end
 
 function [entry, reader] = readsensors(reader) %#codegen
     entry = newsensors();
-    [childCount, reader] = reader.count(2, 3, 99);
+    % Each declared polygon has a three-byte count and at least four pairs.
+    [childCount, reader] = reader.count(2, 3 + 4 * 30, 99);
     childEntries = repmat(newpolygons(), 1, 0);
     for childK = 1:childCount
         [childEntry, reader] = readpolygons(reader);
@@ -576,7 +585,7 @@ function [entry, reader] = readsensors(reader) %#codegen
             false, false);
         if reader.ok, entry.yas = value; end
     end
-    [childCount, reader] = reader.count(3, 28, 999);
+    [childCount, reader] = reader.count(3, 38, 999);
     childEntries = repmat(newauxiliary(), 1, 0);
     for childK = 1:childCount
         [childEntry, reader] = readauxiliary(reader);
@@ -648,14 +657,11 @@ function mustBepolygons(entries) %#codegen
 end
 
 function report = validatepolygons(entry, report, reference) %#codegen
-    report = addIssue(report, numel(entry.points) < 0 || ...
-        numel(entry.points) > 999, ...
-        'Count', 'points', 'Entry count is outside the defined range.', reference);
+    report = addIssue(report, numel(entry.points) < 4 || numel(entry.points) > 999, ...
+        'Count', 'points', 'Supply 4 to 999 points per polygon.', reference);
     for childK = 1:numel(entry.points)
         report = validatepoints(entry.points(childK), report, reference);
     end
-    report = addIssue(report, ~isempty(entry.points) && numel(entry.points) < 4, ...
-        'Metadata', 'points', 'Use zero points or a polygon with at least four points.', reference);
 end
 
 function data = writepolygons(entry) %#codegen
@@ -851,9 +857,7 @@ function report = validateauxiliary(entry, report, reference) %#codegen
     end
     report = addIssue(report, ~(strcmp(entry.apf, 'R')) && ~isnan(entry.apr), ...
         'AbsentField', 'apr', 'Leave the omitted field unset.', reference);
-    if strcmp(entry.apf, 'A')
-    end
-    report = addIssue(report, ~(strcmp(entry.apf, 'A')) && ~isempty(entry.apa), ...
+    report = addIssue(report, ~strcmp(entry.apf, 'A') && ~isempty(char(entry.apa)), ...
         'AbsentField', 'apa', 'Leave the omitted field unset.', reference);
     report = addIssue(report, startsWith(char(entry.api), ' '), ...
         'Metadata', 'api', 'Do not begin an auxiliary ID with a space.', reference);

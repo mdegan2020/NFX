@@ -37,7 +37,8 @@ function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels
         catch exception
             status.code = 'MalformedFile';
             if any(strcmp(exception.identifier, {'nfx:OpenJPEGMexMissing', ...
-                    'nfx:OpenJPEGMexVersion', 'MATLAB:invalidMEXFile'}))
+                    'nfx:OpenJPEGMexVersion', 'MATLAB:invalidMEXFile', ...
+                    'MATLAB:mex:ErrInvalidMEXFile', 'MATLAB:UndefinedFunction'}))
                 status.code = 'MissingDependency';
             elseif strcmp(exception.identifier, 'nfx:OpenJPEGResourceLimit') || ...
                     nfx.internal.isAllocationFailure(exception)

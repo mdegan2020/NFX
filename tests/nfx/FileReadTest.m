@@ -103,6 +103,26 @@ classdef FileReadTest < NfxTest
             t.verifyEmpty(file.images);
         end
 
+        function malformedSecondImageHasSubheaderLocation(t)
+            [file, image] = fixtureFile(uint8(reshape(1:35, 5, 7)));
+            file = file + image;
+            path = fullfile(t.folder, 'abpp.ntf');
+            file.write(path);
+            bytes = readBytes(path);
+            info = inspectContainer(path);
+            offset = info.images(2).offset;
+            bytes(offset + (369:370)) = uint8('09');
+            putBytes(path, bytes);
+            [copy, ok, status] = nfx.File.read(path);
+            t.verifyFalse(ok);
+            t.verifyEmpty(copy.images);
+            t.verifyEqual(status.code, 'MalformedFile');
+            t.verifyEqual(status.scope, 'image');
+            t.verifyEqual(status.index, 2);
+            t.verifyEqual(status.offset, offset);
+            t.verifyEqual(status.path, path);
+        end
+
         function contradictoryABPPAndModeAreRejected(t)
             filename = fullfile(t.folder, 'abpp.ntf'); raw = literalReaderFile();
             raw(773:774) = uint8('01'); putBytes(filename, raw);
@@ -165,6 +185,9 @@ classdef FileReadTest < NfxTest
             [file, ok, status] = nfx.File.read(filename, readAll=true);
             t.verifyFalse(ok); t.verifyEqual(status.code, 'MalformedFile');
             t.verifySubstring(status.message, 'J2KLRA'); t.verifyEmpty(file.images);
+            t.verifyEqual(status.scope, 'image');
+            t.verifyEqual(status.index, 1);
+            t.verifyEqual(status.offset, 404);
         end
 
         function rawInputLimitsAreAlsoChecked(t)

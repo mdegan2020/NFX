@@ -286,11 +286,11 @@ function mustBesources(entries) %#codegen
         mustBeAscii(entry.prn, 80);
         mustBeAscii(entry.pco, 2);
         mustBeMetadataArray(entry.prj, -Inf, Inf, false);
-        mustBeMetadata(entry.xor, -99999999999999, 999999999999999, false);
-        mustBeMetadata(entry.yor, -99999999999999, 999999999999999, false);
+        mustBeMetadata(entry.xor, 0, 999999999999999, true);
+        mustBeMetadata(entry.yor, 0, 999999999999999, true);
         mustBeAscii(entry.grd, 3);
         mustBeAscii(entry.grn, 80);
-        mustBeMetadata(entry.zna, 0, 9999, true);
+        mustBeMetadata(entry.zna, -999, 9999, true);
         mustBeinsets(entry.insets);
     end
 end
@@ -365,7 +365,8 @@ function report = validatesources(entry, report, reference) %#codegen
         report = addIssue(report, isempty(strtrim(char(entry.cdv10))), ...
             'Required', 'cdv10', 'Supply CDV10.', reference);
     end
-    report = addIssue(report, ~(~strcmp(entry.qss, 'U') && strcmp(entry.qod, 'N')) && ~isempty(entry.cdv10), ...
+    report = addIssue(report, (strcmp(entry.qss, 'U') || ~strcmp(entry.qod, 'N')) && ...
+        ~isempty(char(entry.cdv10)), ...
         'AbsentField', 'cdv10', 'Leave the omitted field unset.', reference);
     report = addIssue(report, isempty(strtrim(char(entry.qle))), ...
         'Required', 'qle', 'Supply QLE.', reference);
@@ -403,15 +404,19 @@ function report = validatesources(entry, report, reference) %#codegen
         report = addIssue(report, ~valid, 'Encoding', 'prj', ...
             'Supply values fitting the encoded precision.', reference);
     end
-    [~, valid] = variableDecimalNumber(entry.xor, 15);
+    [~, valid] = treNumber(entry.xor, 15, 0, false, false, false);
     report = addIssue(report, ~valid, 'Encoding', 'xor', ...
         'Supply a value fitting the encoded precision.', reference);
-    [~, valid] = variableDecimalNumber(entry.yor, 15);
+    [~, valid] = treNumber(entry.yor, 15, 0, false, false, false);
     report = addIssue(report, ~valid, 'Encoding', 'yor', ...
         'Supply a value fitting the encoded precision.', reference);
     [~, valid] = treNumber(entry.zna, 4, 0, false, false, false);
     report = addIssue(report, ~valid, 'Encoding', 'zna', ...
         'Supply a value fitting the encoded precision.', reference);
+    report = addIssue(report, isempty(strtrim(char(entry.grd))) && ...
+        (~isempty(strtrim(char(entry.grn))) || entry.zna ~= 0), ...
+        'Grid', 'grd/grn/zna', ...
+        'Supply a grid code before specifying a grid name or zone.', reference);
     report = addIssue(report, numel(entry.insets) < 0 || ...
         numel(entry.insets) > 99, ...
         'Count', 'insets', 'Entry count is outside the defined range.', reference);
@@ -492,8 +497,8 @@ function data = writesources(entry) %#codegen
     for j = 1:numel(entry.prj)
         data = [data variableDecimalNumber(entry.prj(j), 15)]; %#ok<AGROW>
     end
-    data = [data variableDecimalNumber(entry.xor, 15)];
-    data = [data variableDecimalNumber(entry.yor, 15)];
+    data = [data treNumber(entry.xor, 15, 0, false, false, false)];
+    data = [data treNumber(entry.yor, 15, 0, false, false, false)];
     data = [data textField(entry.grd, 3)];
     data = [data textField(entry.grn, 80)];
     data = [data treNumber(entry.zna, 4, 0, false, false, false)];
@@ -505,7 +510,8 @@ end
 
 function [entry, reader] = readsources(reader) %#codegen
     entry = newsources();
-    [childCount, reader] = reader.count(2, 3, 99);
+    % Each declared polygon has a three-byte count and at least four pairs.
+    [childCount, reader] = reader.count(2, 3 + 4 * 30, 99);
     childEntries = repmat(newpolygons(), 1, 0);
     for childK = 1:childCount
         [childEntry, reader] = readpolygons(reader);
@@ -621,18 +627,15 @@ function [entry, reader] = readsources(reader) %#codegen
     [valueCount, reader] = reader.count(1, 15, 9);
     [value, reader] = reader.numbers(valueCount, 15, -Inf, Inf, false);
     if reader.ok, entry.prj = value; end
-    [value, reader] = reader.number(15, -99999999999999, 999999999999999, ...
-        false, false);
+    [value, reader] = reader.number(15, 0, 999999999999999, true);
     if reader.ok, entry.xor = value; end
-    [value, reader] = reader.number(15, -99999999999999, 999999999999999, ...
-        false, false);
+    [value, reader] = reader.number(15, 0, 999999999999999, true);
     if reader.ok, entry.yor = value; end
     [value, reader] = reader.text(3, true, false);
     if reader.ok, entry.grd = value; end
     [value, reader] = reader.text(80, true, false);
     if reader.ok, entry.grn = value; end
-    [value, reader] = reader.number(4, 0, 9999, ...
-        true, false);
+    [value, reader] = reader.number(4, -999, 9999, true);
     if reader.ok, entry.zna = value; end
     [childCount, reader] = reader.count(2, 259, 99);
     childEntries = repmat(newinsets(), 1, 0);
@@ -714,14 +717,11 @@ function mustBepolygons(entries) %#codegen
 end
 
 function report = validatepolygons(entry, report, reference) %#codegen
-    report = addIssue(report, numel(entry.points) < 0 || ...
-        numel(entry.points) > 999, ...
-        'Count', 'points', 'Entry count is outside the defined range.', reference);
+    report = addIssue(report, numel(entry.points) < 4 || numel(entry.points) > 999, ...
+        'Count', 'points', 'Supply 4 to 999 points per polygon.', reference);
     for childK = 1:numel(entry.points)
         report = validatepoints(entry.points(childK), report, reference);
     end
-    report = addIssue(report, ~isempty(entry.points) && numel(entry.points) < 4, ...
-        'Metadata', 'points', 'Use zero points or a polygon with at least four points.', reference);
 end
 
 function data = writepolygons(entry) %#codegen

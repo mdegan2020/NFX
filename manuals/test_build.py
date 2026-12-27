@@ -124,10 +124,15 @@ class ManualBuildTests(unittest.TestCase):
 
     def test_gap_table_does_not_count_unreported_files(self):
         build.focus_lines({"File.m": {12: 1}, "SOURCB.m": {10: 3, 11: 0},
-                           "MITOCA.m": {19: 0}})
+                           "MITOCA.m": {19: 0}, "SENSRB.m": {10: 1, 12: 3},
+                           "ENGRDA.m": {8: 2}, "BANDSB.m": {1: 0, 2: 0, 3: 1}})
         result = (self.root / "nfxwatch.tex").read_text(encoding="utf-8")
         self.assertIn("SOURCB & 1 & 1 & 2", result)
+        self.assertIn(r"SNSPSB & \multicolumn{3}{r}{Missing from report}", result)
         self.assertIn("MITOCA & 0 & 1 & 1", result)
+        self.assertIn("SENSRB & 2 & 0 & 2", result)
+        self.assertIn("ENGRDA & 1 & 0 & 1", result)
+        self.assertIn("BANDSB & 1 & 2 & 3", result)
         self.assertIn(r"File and TextSegment (all methods) & \multicolumn", result)
         self.assertEqual(result.count("Missing from report"), 4)
 

@@ -363,10 +363,11 @@ assert(ok, '%s', s.message)
     engineering.redata(1), single(0));
 assert(ok && isequal(back, values), '%s', s.message)
 \end{matlab}
-Each entry carries a type, byte width, rows, columns, units and a row
-of big-endian bytes in row-major order. Inspect \code{engtyp} and
-\code{engdts} before choosing a prototype. A mismatch returns an empty
-matrix and \code{ok=false}.
+Each entry carries a type, byte width, dimensions, units and a real
+\code{uint8} row in big-endian, row-major order. Inspect \code{engtyp} and
+\code{engdts} before choosing a prototype. A mismatch returns
+\code{ok=false} and an empty matrix with the prototype's class and
+complexity.
 
 \begin{tabularx}{\linewidth}{@{}P{1.03in}P{1.12in}Y@{}}
 \toprule
@@ -429,6 +430,14 @@ operations require one instance. Non-time-series content must fit in
 the first. Certain cross-instance uncertainty references or conflicting
 reference positions are rejected. Wrapping a split sensor does not
 increase the allowable wrapper size.
+
+\subsection{Numeric limits}
+Validate the attitude before attaching the sensor. NFX checks the
+unit vectors and quaternion both as supplied and at the precision
+of the ten-byte fields. Scientific notation allows up to two exponent
+digits. Module 14 encodes a positive standard deviation below
+\(10^{-99}\) as zero. A nonzero correlation or transform coefficient
+of that magnitude fails validation.
 
 \callout{Level-8 scanner exception}{NFX accepts Pushbroom or Whiskbroom
 at content level 8 with the entire velocity module absent. Partial
@@ -541,10 +550,10 @@ assert(withFlags.validate().valid)
 assert(quality.header.abpp == 3)
 \end{matlab}
 The all-zero mask still reserves three condition bits. \code{aisdlvl}
-names an image display level. Do not assume it equals the segment's
-position in a multi-image file. Use one mask band or match the associated
-band count. The spatial dimensions can match the image or use a supported
-compact row or column. Keep the acquisition and coordinate fields aligned.
+names an image display level. Use one mask band or match the associated
+band count. Wavelengths are compared at six-byte \code{ISUBCAT} precision.
+Use matching dimensions or a supported compact row or column. Keep
+acquisition and coordinate fields aligned.
 
 NFX supports 2--8 significant bits in \code{uint8} and 9--16 in
 \code{uint16}. For inherited conditions set ABPP explicitly. Packed
@@ -619,8 +628,8 @@ independent. Installing the reader does not install the in-memory encoder.}
 \toprule
 \thd{Read request}&\thd{Selection}\\
 \midrule
-\code{Backend="auto"}&Prefer compatible installed acceleration. Use
-MATLAB when appropriate for the format and dimensions.\\
+\code{Backend="auto"}&For C8, prefer the native reader, then the OpenJPEG
+MEX, then MATLAB. Skip missing, unloadable or incompatible gateways.\\
 \code{Backend="matlab"}&Use the MATLAB reader. No NFX MEX is required.\\
 \code{Backend="native"}&Require native support for the requested
 payload. A C8 image can also use the separate compatible OpenJPEG MEX.\\
@@ -630,10 +639,10 @@ request the original OpenJPEG adapter explicitly.\\
 \code{JPEG2000Threads} for a C8-specific setting.\\
 \bottomrule
 \end{tabularx}
-Deferred reads inherit the saved preferences. A later explicit generic
-setting overrides its inherited codec-specific setting. Within a call,
-the codec-specific choice takes precedence. A codec error is reported
-without retrying another decoder.
+Deferred reads inherit preferences. An explicit generic choice overrides
+an inherited codec setting. Within a call the codec setting takes priority.
+For regions the adapter must support that operation. Missing required
+support returns \code{MissingDependency}. A decode error ends the read.
 
 \subsection{Encode a still image}
 \begin{matlab}
@@ -652,8 +661,8 @@ For the CLI use \code{image.compress(encoder,Profile="EPJE")}. Both
 paths produce a lossless original codestream with 1024-square tiles,
 six resolutions and twenty layers. Use a single frame at least 32 pixels
 along each axis. Inspect \code{compression.metrics} for encoding costs.
-NFX derives COMRAT and the original J2KLRA. Preserve the original
-snapshot for an unchanged rewrite.
+NFX derives COMRAT and J2KLRA. Metadata reads check both against
+the image dimensions, band count and declared data length.
 
 \folio{Choose a JPEG2000 layout}{The Windows encoder accepts one
 right-justified frame with 1024 by 1024 blocks. For C8, ABPP and NBPP

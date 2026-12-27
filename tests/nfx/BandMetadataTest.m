@@ -28,6 +28,45 @@ classdef BandMetadataTest < NfxTest
             end
         end
 
+        function sparseMaskSelectsFieldsInEachByte(t)
+            % Appendix X, bits 27, 18, 9 and 6 in the four-byte mask.
+            first = nfx.SpectralBand(bad_band=0, scale_factor=1, ...
+                additive_factor=-2, data_fld_3=uint8(1:16), ...
+                data_fld_6=uint8(17:64));
+            second = nfx.SpectralBand(bad_band=1, scale_factor=0.5, ...
+                additive_factor=3, data_fld_3=uint8(65:80), ...
+                data_fld_6=uint8(81:128));
+            tre = nfx.BANDSB(band=[first second]);
+            bytes = [uint8(['00002RAW' blanks(21) 'D']) ...
+                uint8([63 128 0 0 0 0 0 0]) uint8(repmat('------- ', 1, 4)) ...
+                zeros(1, 48, 'uint8') uint8([8 4 2 64]) ...
+                uint8([48 63 128 0 0 192 0 0 0 1:64]) ...
+                uint8([49 63 0 0 0 64 64 0 0 65:128])];
+            t.verifyEqual(tre.payload(), bytes);
+            [copy, ok, status] = nfx.BANDSB.deserialize(bytes);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(copy.existence_mask, hex2dec('08040240'));
+            t.verifyEqual(copy.band, [first second]);
+            for pos = 119:122
+                bad = bytes;
+                bad(pos) = 0;
+                [~, ok] = nfx.BANDSB.deserialize(bad);
+                t.verifyFalse(ok);
+            end
+            [~, ok, status] = nfx.BANDSB.deserialize(bytes(1:end-1));
+            t.verifyFalse(ok);
+            t.verifyEqual(status.code, 'TruncatedPayload');
+        end
+
+        function complexBytesCannotPopulateWireFields(t)
+            bytes = complex(uint8(1:48), uint8(48:-1:1));
+            t.verifyError(@() nfx.BANDSB(data_fld_1=bytes), 'nfx:ByteField');
+            t.verifyError(@() nfx.SpectralBand(data_fld_6=bytes), 'nfx:ByteField');
+            band = fixturePublishedTRE('BCHIPA').original_bands;
+            band.lutd_orig = bytes(1:2).';
+            t.verifyError(@() nfx.BCHIPA(original_bands=band), 'nfx:LookupTables');
+        end
+
         function nonfiniteFieldsAndReservedBitsAreRejected(t)
             bands = fullBandMetadata();
             bytes = bands.payload();

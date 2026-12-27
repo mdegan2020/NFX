@@ -223,33 +223,35 @@ would repeat an existing assertion. Inspect newly uncovered paths and
 report any measurement exclusions. No universal percentage threshold
 can establish format correctness or operational interoperability.
 
-\folio{Where to add a regression}{Prioritize missing behavior by its
-consequence for a reader or writer. The measured edition counts misses
-for these source files using the primary MATLAB report.}
+\folio{Review targeted regressions}{Use independent bytes to verify
+conditional layouts. The measured edition counts missed lines for
+these files using the primary MATLAB report.}
 \subsection{Repeated and conditional metadata}
 \begin{tabularx}{\linewidth}{@{}P{1.22in}Y@{}}
 \toprule
-\thd{Area}&\thd{Useful independent assertion}\\
+\thd{Area}&\thd{Evidence and follow-up checks}\\
 \midrule
-SOURCB&Include more than one source with dissimilar polygon,
-magnetic and inset groups. Match the bytes at each transition and
-the placement of the following source. Truncate within a nested
-count and check the first failing field.\\
-SNSPSB&Vary sensor choices independently. Include a polygon with
-several points, then a sensor with different optional content.
-Check the point order and absence of fields from the previous item.\\
-MITOCA&Use components with shared ID width and index type. Switch
-the volume composite selector and test the coordinate fields that
-appear only with that selector. A mixed-width set must fail.\\
-Owner access&Exercise a permitted file, text or image accessor both
-with and without the selected tag. Check attachment ID, occurrence
-and failure flag independently.\\
-Display&Separate a malformed-payload diagnostic from a valid typed
-lookup. A branch that prints a failure may be unreachable through a
-validated attachment. Check the owner's admission rule first.\\
-Host input&Trace the public entry point to the active metadata and
-range loaders. A whole-file helper with no callers needs a usage
-review before adding tests solely for coverage.\\
+SOURCB&\code{GeoSDELoopTest} checks two sources against literal
+bytes. Open and closed polygons, magnetic values, legends, projection
+parameters and insets precede a source with all those loops empty.\\
+SNSPSB&The same suite combines optional measurements with I, R and A
+auxiliary values. It checks scene-local identifiers, point counts and
+the boundary before a second sensor.\\
+MITOCA&\code{MITOCALayoutTest} crosses three look states, two volume
+states and three index types. Other cases check partial coordinates,
+shared identifier width, offsets, truncation and 999 components.\\
+SENSRB&\code{SensorSeriesReadTest} checks continuation boundaries,
+uncertainty indices, two-digit exponents and attitude rounding.\\
+ENGRDA&\code{AdditionalTRETest} checks mixed descriptor bytes, complex
+component order, non-square matrices and raw bit patterns.\\
+BANDSB&\code{BandMetadataTest} selects bits 27, 18, 9 and 6 and checks
+both bands against literal bytes. Clearing any mask byte must fail.\\
+Owner access&Check attachment ID, occurrence and missing results for
+each permitted owner.\\
+Display&Distinguish diagnostics for malformed payloads from valid
+typed lookups. Check which records the owner accepts.\\
+Host input&Trace the active metadata and range loaders before adding
+tests for a whole-file helper with no callers.\\
 \bottomrule
 \end{tabularx}
 

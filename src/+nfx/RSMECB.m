@@ -255,7 +255,7 @@ classdef (Sealed) RSMECB < nfx.TRE
                     width = count-row+1; triangular(at+(1:width)) = item.errcvg(row,row:count); at = at+width;
                 end
                 value = [value uint8(sprintf('%02.0f',count)) rsmNumbers(triangular,false) ...
-                    uint8(sprintf('%.0f',item.tcdf)) item.correlation.bytes()]; %#ok<AGROW>
+                    rsmInteger(item.tcdf,1,false,false) item.correlation.bytes()]; %#ok<AGROW>
             end
             [mapping,ok] = rsmNumbers(obj.map',false);
             report = rsmIssue(report,~ok,'MappingElement','map','Every mapping element must be known and representable.');

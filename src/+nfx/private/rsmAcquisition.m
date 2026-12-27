@@ -8,7 +8,7 @@ function [value,valid] = rsmAcquisition(year,month,day,hour,minute,second) %#cod
     end
     seconds = repmat(uint8(' '),1,9);
     if isfinite(second)
-        word = sprintf('%09.6f',second);
+        word = sprintf('%09.6f',abs(second));
         ok = numel(word) == 9 && str2double(word) <= 60.999999;
         valid = valid && ok;
         if ok, seconds = uint8(word); end

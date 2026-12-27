@@ -160,7 +160,7 @@ pixels = file.images(1).data;
 ```
 
 `readSegment` uses one-based **image segment** indices, regardless of text or
-DES order. Indices must be distinct; their order does not reorder the file.
+DES order. Supply a row of distinct double indices. The file keeps its order.
 Use either `readAll=true` or `readSegment=...` in the initial call. File-level
 methods delegate decoding to `ImageSegment.read`. Already loaded images are
 reused, and a failed explicit read leaves the original value unchanged.
@@ -172,6 +172,9 @@ throw `nfx:ReadPixels`; explicit methods provide `ok` and `status` instead.
 Displaying an image, inspecting headers, and validating metadata do not
 trigger pixel reads. `compression` remains empty until a compressed image
 is loaded. Compression header fields and any C8 J2KLRA are available immediately.
+For C8, the metadata read checks COMRAT and J2KLRA against the dimensions,
+band count and declared segment data length. A mismatch identifies the image
+and its subheader offset. The codestream itself stays deferred.
 
 Unloaded images retain an absolute source path, offsets, source size and
 modification time, and header snapshots. Moving/deleting the source or
@@ -185,7 +188,10 @@ ordinary uncompressed storage.
 success does not establish pixel precision, padding, cloud-value or compressed
 codestream validity. Validation reports `PixelsDeferred` warnings and
 `complete=false` until pixels are loaded; `metadata_complete` still describes
-the supported metadata. Writing leaves the caller's original value unchanged.
+the supported metadata. If a later `readAll`, `readSegment` or image `read`
+fails, the returned value and its completeness flags describe the original
+state. The diagnostic identifies the failed request. Writing leaves the
+caller's original value unchanged.
 
 Automatic `.data` loading uses the existing dependent-property getter, with
 host I/O excluded by `coder.target('MATLAB')`. Generated code can use already
@@ -460,8 +466,8 @@ pixels, as both operations discard the encoding snapshot and mask.
 
 ## JPEG2000
 
-When pixels are requested, `JPEG2000Backend='auto'` tries these options
-in order of availability. The same choices apply to
+When pixels are requested, `JPEG2000Backend='auto'` selects the first
+compatible decoder in this order. The same choices apply to
 `nfx.JPEG2000.decode(data, Backend=...)`.
 
 1. The [native reader](native/README.md) uses OpenJPEG to decode one
@@ -472,9 +478,14 @@ in order of availability. The same choices apply to
 3. MATLAB's `imread` decodes a temporary raw codestream file.
    Choose `'matlab'` to use this path regardless of installed binaries.
 
-Choose `'native'` to require a compiled decoder. With both binaries
-installed, this selects the native reader. With only the original MEX
-installed, it preserves the earlier C8 behavior.
+Selection checks whether the binary loads, reports the expected version
+and supports the requested operation. An older OpenJPEG 2.5.4 adapter
+can still decode full images even if it lacks the region operation.
+An absent, unloadable or incompatible adapter is skipped in automatic
+mode. Choose `'native'` to require either compatible compiled decoder,
+or `'mex'` to require the original OpenJPEG adapter. File and segment
+reads return `MissingDependency` if the requested support is unavailable.
+Standalone `decode` raises an error on failure.
 
 ```matlab
 [file, ok, status] = nfx.File.read('capture.ntf', ...
@@ -500,9 +511,9 @@ Already loaded images, other codecs and differing settings split groups.
 If any member fails, the entire read is discarded. The diagnostic identifies
 the first failed image in selection order by its file index.
 
-Missing codec support and detected corruption return a diagnostic. A selected
-MEX backend failure does not retry with MATLAB. Decoder corruption warnings
-count as failure. MATLAB caller warning settings are restored. Loading a
+Once decoding starts, a failure ends the read without retrying another
+backend. Decoder corruption warnings count as failure. MATLAB caller
+warning settings are restored. Loading a
 selected image decodes its complete pixel array and needs memory for those
 samples, compressed bytes, and codec workspace. Memory warnings include an
 estimate for OpenJPEG's int32 component buffers but do not predict peak usage.

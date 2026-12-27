@@ -257,7 +257,23 @@ classdef (TestTags = {'OpenJPEG'}) JPEG2000ReadTest < NfxTest
                 case 'pjust', raw(header + 371) = uint8('L');
                 case 'mode', raw(header + 455) = uint8('F');
             end
-            putBytes(path, raw); [copy, ok, status] = nfx.File.read(path, readAll=true);
+            putBytes(path, raw);
+            [pending, ok, status] = nfx.File.read(path);
+            if any(strcmp(corruption, {'soc', 'geometry', 'precision'}))
+                % Codestream damage needs a pixel or index read to detect.
+                t.assertTrue(ok, status.message);
+                t.verifyFalse(pending.images.pixelsLoaded);
+            else
+                t.verifyFalse(ok, corruption);
+                t.verifyEmpty(pending.images);
+                t.verifyEqual(status.scope, 'image');
+                t.verifyEqual(status.index, 1);
+                if any(strcmp(corruption, {'comrat', 'layers', 'missingLayers'}))
+                    t.verifyEqual(status.code, 'MalformedFile');
+                    t.verifyEqual(status.offset, header);
+                end
+            end
+            [copy, ok, status] = nfx.File.read(path, readAll=true);
             t.verifyFalse(ok, corruption);
             t.verifyNotEqual(status.code, 'OK'); t.verifyEmpty(copy.images);
         end

@@ -218,14 +218,14 @@ fallback = runTests(OpenJPEG='', Corpus=manifest, LargeData=true);
 \end{matlab}
 
 \caseplan{NT-13}{Gateway arguments and fallback}
-  {Exercise \code{NativeReaderTest}, \code{NativePixelReaderTest} and
-   \code{NativeWaveletTest}. Pass invalid types and thread counts, explicit
-   overrides, deferred values from multiple sources and unsupported
-   layouts. Compare common cases across runs. Gateway tests require
-   their respective binaries.}
-  {Correct requests preserve class and samples. Explicit decoder errors
-   remain visible. Automatic routing honors supported layouts and the
-   available gateway version. Missing required backends are reported.}
+  {Run \code{NativeReaderTest}, \code{NativePixelReaderTest},
+   \code{NativeWaveletTest} and \code{JPEG2000BackendTest}. Pass invalid
+   types, thread counts, overrides and deferred values from multiple
+   sources. Check unsupported layouts and missing, unloadable and
+   incompatible gateways before decoding.}
+  {Automatic reads preserve class and samples through a compatible
+   backend. Missing required support returns \code{MissingDependency}.
+   A selected decoder's failure remains visible without a retry.}
 \caseplan{NT-14}{Integration and resource stability}
   {Run the reference corpus with the MATLAB path, automatic selection,
    original OpenJPEG path and native reader. Run the endurance harness,

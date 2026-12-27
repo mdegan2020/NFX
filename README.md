@@ -13,7 +13,10 @@ boundaries for polygons, XML and security documents.
 [Published TRE coverage](CURRENT_TRES.md) lists 51 additional concrete
 classes, their validation boundaries, and the definitions still unavailable.
 
-Targets MATLAB R2023b and newer; tested locally on R2026a. Native reading and writing use base MATLAB. The regression suite also requires Image Processing Toolbox for independent MathWorks reader checks. No GDAL or NITRO dependency.
+NFX targets MATLAB R2023b and newer. Local testing uses R2026a. The MATLAB
+reader and uncompressed writer use base MATLAB. The regression suite also
+uses Image Processing Toolbox for independent MathWorks reader checks.
+NFX requires neither GDAL nor NITRO.
 
 An optional [OpenJPEG prototype](prototypes/openjpeg/README.md) adds Windows-only
 lossless NPJE/EPJE JPEG 2000 single-frame segments, including motion frames.
@@ -95,7 +98,8 @@ text, TREs, wrappers, overflow, generic and typed sensor DESs, lossless
 NPJE/EPJE, and [C5 and M5 predictive JPEG](READING.md#predictive-lossless-jpeg)
 segments. Use `image.padMask()` to identify missing or padded M5 pixels.
 Use `Backend="matlab"` to select MATLAB explicitly. The default
-prefers an installed MEX and otherwise uses MATLAB. The optional native
+prefers a compatible MEX for the requested operation and otherwise uses
+MATLAB. A decode error ends the read. The optional native
 reader can decode several [JPEG2000](READING.md#jpeg2000) segments at once
 within one thread budget. Reading and rewriting unchanged compressed
 samples require no encoder.
@@ -313,6 +317,13 @@ Uncertainty indices are checked against known numeric fields and loop samples. A
 
 Splitting also rejects a continuation that would re-emit a required reference position conflicting with an earlier sample at that same reference, when the continuation no longer indexes that position parameter as dynamic. This safeguards later-record precedence without inventing a new position or time. Both time-only and explicit pixel references are checked; an explicit pixel reference has the standard's priority.
 
+NFX checks the orientation basis and quaternion before and after rounding
+to the ten-byte fields. Appendix Z, section Z.4.3.2 permits at most two
+exponent digits. In exponential fields, a nonzero calibration coefficient,
+transform coefficient or correlation below `1e-99` in magnitude fails
+validation. For a positive standard deviation, NFX follows section Z.5.14.1.
+It encodes values below `1e-99` as zero and caps values at `9.99999e99`.
+
 ### Known SENSRB velocity deviation
 
 For compatibility with an existing sensor's products, NFX permits
@@ -472,7 +483,19 @@ behavior, and injected filesystem failures. Reports go under ignored
 
 See [test and compatibility notes](tests/README.md).
 
-Classified products, LUTs, compression beyond the documented C8 prototype, and geographic coordinate representations other than D/G are not supported. SNIP validation is restricted to the selected case above; MIE validation covers the original-resolution NC and single-frame C8 subset described above. RPC fitting and evaluation are outside scope.
+| Image storage | Read and preserve unchanged | Encode new samples |
+| --- | --- | --- |
+| NC, uncompressed | Yes | Yes |
+| [C5 or masked M5](READING.md#predictive-lossless-jpeg), predictive lossless JPEG | Yes, for the supported MONO and RGB layouts | No |
+| [C8](READING.md#jpeg2000), lossless NPJE or EPJE | Yes, for the documented profiles | Windows OpenJPEG executable or optional OpenJPEG MEX |
+
+Assigning replacement pixels to a compressed image selects NC. To create
+a new C8 snapshot, compress the replacement image explicitly.
+Classified products, LUTs, other compression formats and image-header
+coordinate representations beyond D/G are outside scope. SNIP validation
+covers the selected case above. MIE validation covers the documented
+original-resolution NC and single-frame C8 subset. NFX does not fit or
+evaluate RPC models.
 
 MATLAB Coder remains a design priority: implementation uses qualified names, applicable `%#codegen` annotations, and native pixel storage. No Coder license is available, and compiled compatibility is **not verified**. Temporary-file creation and publication still need a supported, tested generated-code path. The small `publishCollection` host helper isolates try/catch needed to report partial publication; its callers and metadata/byte paths retain generation intent. R2023b execution is also unverified.
 

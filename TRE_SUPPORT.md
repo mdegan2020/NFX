@@ -43,15 +43,17 @@ end
 `redata` is a homogeneous struct array. Its fields are `englbl`, `engmtxc`,
 `engmtxr`, `engtyp`, `engdts`, `engdatu`, and `engdata`. Matrix sizes, label
 lengths and symbol counts derive automatically. `engdata` always contains a
-`uint8` row in big-endian, row-major wire order. Entries can differ in shape,
+real `uint8` row in big-endian, row-major wire order. Entries can differ in shape,
 element type and byte length without storing heterogeneous decoded objects.
 
 Supply nonblank source and label text and a units code for each entry.
 Use `NA` when units do not apply or `UD` (the default) for undefined units.
 The conversion helpers support real integers, real single/double, complex
 single and BCS character matrices (printable ASCII plus LF, FF and CR).
-`values` takes a scalar prototype to fix
-the return type. Unusual integer byte widths remain available as raw bytes.
+`values` takes a scalar prototype to fix the return type. When dimensions,
+type or byte width disagree, the result is an empty matrix with the
+prototype's class and complexity, and the success flag is false.
+Unusual integer byte widths remain available as raw bytes.
 The one-digit byte-width field cannot represent complex doubles.
 
 Run `writeExtendedMetadata(folder)` from the examples path for a complete
@@ -68,10 +70,11 @@ precision ranges are 2–8 bits for uint8 and 9–16 bits for uint16. Explicit
 ABPP must cover the conditions. For PIXQLA inherited from file context,
 supply an explicit ABPP that covers those conditions.
 
-PIXQLA associations use image display levels, not segment indices. A mask
+PIXQLA associations use image display levels. A mask
 may have full image dimensions or one compact row/column. Band counts must
 match the associated images or equal one. Wavelengths follow Appendix AA's
-association rules. Masks retain aligned acquisition and coordinate metadata.
+association rules. NFX compares wavelengths at the precision of the six-byte
+`ISUBCAT` field. Masks retain aligned acquisition and coordinate metadata.
 Binary packed samples, signed samples, wider types and LUTs remain outside
 the native reader/writer's supported image storage.
 

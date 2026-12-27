@@ -52,6 +52,43 @@ classdef (TestTags = {'OpenJPEG'}) CompressedCollectionTest < NfxTest
                 MemoryWarningBytes=10000), 'nfx:MemoryUsage');
         end
 
+        function importedEncodingChangesRecomputeTREPlacement(t, profile)
+            encoder = getenv('NFX_OPENJPEG');
+            original = fixtureCompressedCollection(encoder, profile, 'uint8', 'MONO');
+            paths = original.write(t.folder);
+            [c, ok, s] = nfx.MIECollection.read(paths{end}, readAll=false);
+            t.assertTrue(ok, s.message);
+            for k = 1:numel(c.blocks)
+                c.blocks(k).image = c.blocks(k).image.uncompress();
+            end
+            c.layers.mi_req_decoder = 'NC';
+            c.layers.mi_req_profile = 'Not Applicable';
+            c.layers.mi_req_level = 'N/A';
+            for encoding = {'NC', 'C8'}
+                if strcmp(encoding{1}, 'C8')
+                    c.layers = original.layers;
+                    for k = 1:numel(c.blocks)
+                        c.blocks(k).image = c.blocks(k).image.compress( ...
+                            encoder, Profile=profile);
+                    end
+                end
+                plan = c.plan();
+                t.verifyEqual(plan(2).file.header.numdes, 0);
+                folder = fullfile(t.folder, encoding{1});
+                mkdir(folder);
+                paths = c.write(folder);
+                [c, ok, s] = nfx.MIECollection.read(paths{end});
+                t.assertTrue(ok, s.message);
+                for k = 1:numel(c.blocks)
+                    image = c.blocks(k).image;
+                    t.verifyEqual(image.header.ic, encoding{1});
+                    t.verifyEqual(image.treCount('J2KLRA'), ...
+                        double(strcmp(encoding{1}, 'C8')));
+                    t.verifyEqual(image.data, original.blocks(k).image.data);
+                end
+            end
+        end
+
         function differentLayersMayUseDifferentEncodings(t)
             source = fixtureCompressedCollection(getenv('NFX_OPENJPEG'), ...
                 'NPJE', 'uint16', 'MONO');

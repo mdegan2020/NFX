@@ -279,6 +279,8 @@ classdef TREInspectionTest < NfxTest
             raw.tag = 'RPC00B';
             view = nfx.TRERecord(raw); %#ok<NASGU>
             t.verifySubstring(evalc('disp(view)'), 'Invalid');
+            raw.payload = complex(raw.payload, raw.payload);
+            t.verifyEmpty(nfx.TRERecord(raw).records);
             view = nfx.TRERecord(struct());
             t.verifyEmpty(view.records);
         end

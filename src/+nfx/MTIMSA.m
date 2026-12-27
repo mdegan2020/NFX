@@ -210,14 +210,15 @@ end
 
 function mustBeMultiplier(value) %#codegen
     %mustBeMultiplier - Require a positive native uint64 scalar
-    if ~isa(value,'uint64') || ~isscalar(value) || value == 0
-        error('nfx:TimeMultiplier','DT_MULTIPLIER must be a positive uint64 scalar.');
+    if ~isa(value,'uint64') || ~isreal(value) || ~isscalar(value) || value == 0
+        error('nfx:TimeMultiplier','DT_MULTIPLIER must be a positive real uint64 scalar.');
     end
 end
 
 function mustBeDeltas(value) %#codegen
     %mustBeDeltas - Require a uint64 row without precision-losing conversions
-    if ~isa(value,'uint64') || ~(isrow(value) || isequal(size(value),[0 0]))
-        error('nfx:TimeDeltas','DT must be a uint64 row vector.');
+    if ~isa(value,'uint64') || ~isreal(value) || ...
+            ~(isrow(value) || isequal(size(value),[0 0]))
+        error('nfx:TimeDeltas','DT must be a real uint64 row vector.');
     end
 end

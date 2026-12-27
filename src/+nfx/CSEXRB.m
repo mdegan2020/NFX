@@ -582,7 +582,7 @@ end
 
 function mustBeGLASMultiplier(value) %#codegen
     %mustBeGLASMultiplier - Preserve a positive uint64 nanosecond multiplier
-    if ~isa(value,'uint64') || ~isscalar(value) || value == 0
-        error('nfx:TimeMultiplier','DT_MULTIPLIER must be a positive uint64 scalar.');
+    if ~isa(value,'uint64') || ~isreal(value) || ~isscalar(value) || value == 0
+        error('nfx:TimeMultiplier','DT_MULTIPLIER must be a positive real uint64 scalar.');
     end
 end

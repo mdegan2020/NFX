@@ -35,7 +35,7 @@ function report = supportFileReport(contexts, images, positions) %#codegen
                     'Use matching image dimensions or one compact row/column, and matching bands or one band.');
                 sameBands = sameBands && bands == otherBands;
                 sameWavelengths = sameWavelengths && ...
-                    isequaln(first.isubcat, other.isubcat);
+                    wavelengthsMatch(first.isubcat, other.isubcat);
                 aligned = isequal(positions(index, :), positions(k, :)) && ...
                     strcmp(h.idatim, other.idatim) && ...
                     strcmp(h.tgtid, other.tgtid) && ...
@@ -48,7 +48,7 @@ function report = supportFileReport(contexts, images, positions) %#codegen
             end
             expected = NaN(1, bands);
             if sameBands && sameWavelengths, expected = first.isubcat; end
-            report = issue(report, ~isequaln(h.isubcat, expected), ...
+            report = issue(report, ~wavelengthsMatch(h.isubcat, expected), ...
                 'QualityWavelengths', ...
                 'Use corresponding wavelengths only when all associated bands match; otherwise use blanks.');
         end
@@ -71,6 +71,18 @@ function report = supportFileReport(contexts, images, positions) %#codegen
             report = issue(report, count == 1 && ~endsWith(other.icat, '.M'), ...
                 'CloudReferenceCode', ...
                 'A unique still-image category uses its sensor code (PAN for VIS), not a display level.');
+        end
+    end
+end
+
+function same = wavelengthsMatch(a, b) %#codegen
+    % ISUBCAT uses six bytes. Compare the values a reader will recover.
+    same = isequal(size(a), size(b));
+    if ~same || isequaln(a, b), return; end
+    for k = 1:numel(a)
+        if ~isequal(bandDecimal(a(k), 6), bandDecimal(b(k), 6))
+            same = false;
+            return
         end
     end
 end

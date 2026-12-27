@@ -20,18 +20,21 @@ independent reference corpus and reproducible public API benchmarks.
 | `TREDeserializeTest`, `TREInspectionTest` | Concrete byte round trips, malformed payloads and selectors, scalar missing results, stable IDs and order, nested wrappers, SENSRB continuations, independent copies, bounded display, and exact uint64 metadata |
 | `ReaderIndexTest`, `NativePixelReaderTest` | Independent literal headers, source bounds, optional fields, B/F/T native samples, partial blocks and malformed layouts |
 | `NativeReaderTest` | Decoder selection, MATLAB fallback, native parity, byte order, geometry, padding, argument validation and failure atomicity. Pass `NativeReader=true` for MEX tests. |
+| `JPEG2000BackendTest` | Automatic routing with missing, unloadable or incompatible binaries, explicit backend diagnostics, full and regional reads, and failure after a decoder has been selected |
 | `NativeWaveletTest` | Mixed NPJE/EPJE segment reads, edge tiles, budgets, failure order and exact snapshots. Pass `NativeReader=true, OpenJPEG=encoder`. |
 | `LosslessJPEGTest` | C5 SOF3, all 15 precisions and seven predictors, RGB, restart markers, point transforms, malformed data, deferred reads and exact rewrites |
 | `MaskedJPEGTest` | M5 block and pad masks, omitted first or all blocks, pad codes and justification, native parallel errors and unchanged snapshots |
 | `ImageRegionTest` | NC, C5 and M5 chips, source checks, frame and band order, mask offsets, byte and sample budgets, sequential scans, and failure atomicity |
 | `WaveletRegionTest` | NPJE and EPJE chips from deferred images and snapshots, TLM offsets, reductions 0 through 5, partial tiles and per-backend parity. Pass `OpenJPEG=encoder` for the fixtures. |
-| `ReaderMetadataTest`, `FileReadTest` | Complete native file reads, raw snapshots, overflow ownership, continuation groups, independent edits, resource limits and I/O failures |
+| `ReaderMetadataTest`, `FileReadTest`, `DeferredReadTest` | Metadata-only and full reads, raw snapshots, overflow ownership, continuation groups, independent edits, failure location and retained completeness flags |
 | `UnknownTRETest` | Opaque snapshots, owner/area preservation, wrappers, overflow, removal, incomplete semantic reports and independent DES invariants |
 | `AdditionalTRETest` | Independent bytes for nine extensions, polygon topology, quality/cloud relationships, engineering types, XML CRC, SECURA envelope limits and file round trips |
+| `GeoSDELoopTest` | Appendix P-13 and P-14 literal payloads with multiple sources and sensors, conditional measurements, mixed auxiliary formats, grid zones, polygon counts and insets |
+| `MITOCALayoutTest` | Appendix O-1 shared component layout, look and volume selectors, index types, partial coordinates, zero-based offsets, truncated groups and 999 components |
 | `BNDPLCTest` | Appendix P-9a coordinate representations, strict structural counts, physical limits, independent editable decoding and exact original payload preservation through file/image/wrapper round trips |
 | `SensorDESReadTest` | Typed DES variants, header/payload agreement, raw-versus-verified trust, shared model associations and malformed support data |
-| `JPEG2000ReadTest` | Native backend pixels, both profiles, untouched codestream preservation, missing/failing codecs and detected corruption warnings |
-| `CompressedCollectionTest` | Both profiles, uint8/uint16 MONO/RGB/MULTI, single-frame timing, 20 independent frames, layer declarations, RSM sections/geometry/overflow, independent pixel reads and exact collection rewrite |
+| `JPEG2000ReadTest` | Deferred COMRAT and J2KLRA checks, both profiles, native pixels, untouched codestream preservation, codec failures and detected corruption warnings |
+| `CompressedCollectionTest` | Both profiles, uint8/uint16 MONO/RGB/MULTI, single-frame timing, 20 independent frames, layer declarations, RSM sections/geometry/overflow, exact rewrites and C8 to NC to C8 conversions |
 | `ReadMemoryTest` | Advisory warnings, deferred-read inheritance, native sample budgets, aggregate collections and invalid threshold diagnostics |
 | `CompressedScaleTest` (opt-in) | One and twenty 5000-by-15000 uint16 frames: original dimensions, complexity level, native pixels and preserved compressed snapshots |
 | `CollectionReadTest`, `CollectionManifestReadTest` | Complete collections and explicit lists, exact timing above flintmax, cross-file contexts, quick looks, missing/unavailable blocks, 650 members and FILE002 |
@@ -53,7 +56,7 @@ independent reference corpus and reproducible public API benchmarks.
 | `MotionTRETest`, `FrameTimingTest` | Camera sets, intervals, mapping, native uint64 timing at all eight byte widths, temporal order, unavailable/unused blocks, and limits |
 | `MICIDATest` | Ten published MIIS examples, independent permutation-table checks, all usage bytes, UUID formats, case and uniqueness, count/exact payload limits, repeated instances, file overflow and pixel readback |
 | `WrapperTest` | Context grammar, nesting, effective owners, asynchronous/frame restrictions, child lengths, snapshot precedence, and removal |
-| `SensorTest`, `SensorFieldTest`, `SensorContinuationTest` | All 15 SENSRB modules, every eligible dynamic field, numeric/text types, uncertainty indices, content prerequisites, exact continuation boundaries, loop limits, snapshots, overflow output, and reader round trips |
+| `SensorTest`, `SensorFieldTest`, `SensorContinuationTest`, `SensorSeriesReadTest` | All 15 SENSRB modules, dynamic fields, numeric limits, attitude rounding, uncertainty indices, content prerequisites, continuation boundaries, series regrouping, loop limits and reader round trips |
 | `RSM*Test` | All eight current RSM records, coefficient/grid order, coordinate domains, adjustment and covariance definitions, PSD/PD checks, complete-set identities, chip mappings, alternate editions and covariance union, section overflow and reader round trips |
 | `CSEXRBTest`, `ExploitationTest`, `RollingShutterTest`, `WarpingTest` | Current exploitation fields and reserved area, criteria/metric registries, exact timing integers, corner order, polynomial order and conditional sensor fields |
 | `SensorDESHeaderTest`, `AttitudeTest`, `EphemerisTest`, `EarthOrientationTest` | Typed snapshot proof, UUID/header limits, version/coordinate variants, exact Julian epochs, JPL normalization, sample counts, optional derivatives and independent bytes |

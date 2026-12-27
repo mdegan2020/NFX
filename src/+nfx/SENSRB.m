@@ -767,7 +767,7 @@ function [records,report] = encodeSensor(obj, layout) %#codegen
         parts{10} = [parts{10} field];
     end
     parts{10} = [uint8(78+11*present(10)) parts{10}];
-    [report] = sensorRelationships(obj,present,report);
+    report = sensorRelationships(obj,present,indexed,report);
     [points,report] = encodePoints(obj.point_data,report);
     [series,report] = encodeSeries(obj.time_stamped_data,obj.geodetic_type,obj.angular_unit,report);
     [pixels,report] = encodePixels(obj.pixel_referenced_data,obj.geodetic_type,obj.angular_unit,report);
@@ -837,10 +837,10 @@ function [value,report] = generalFields(obj,report) %#codegen
     end
     value = [textField(obj.sensor,25) unknownText(obj.sensor_uri,32) textField(obj.platform,25) ...
         unknownText(obj.platform_uri,32) textField(obj.operation_domain,10) ...
-        uint8(sprintf('%01.0f',obj.content_level)) textField(obj.geodetic_system,5) ...
+        sensNumber(obj.content_level,1,'I') textField(obj.geodetic_system,5) ...
         textField(obj.geodetic_type,1) textField(obj.elevation_datum,3) textField(obj.length_unit,2) ...
         textField(obj.angular_unit,3) textField(first,8) start textField(last,8) finish ...
-        uint8(sprintf('%02.0f',obj.generation_count)) date time];
+        sensNumber(obj.generation_count,2,'I') date time];
 end
 
 function valid = sensorDate(word) %#codegen
@@ -855,7 +855,7 @@ function value = unknownText(word,width) %#codegen
     end
 end
 
-function report = sensorRelationships(obj,present,report) %#codegen
+function report = sensorRelationships(obj,present,indexed,report) %#codegen
     %sensorRelationships - Check module prerequisites and geometric invariants
     if present(2)
         [complete,consistent] = sensorArrayGeometry(obj.row_metric,obj.column_metric, ...
@@ -887,15 +887,22 @@ function report = sensorRelationships(obj,present,report) %#codegen
             obj.icy_north_or_x obj.icy_east_or_y obj.icy_down_or_z ...
             obj.icz_north_or_x obj.icz_east_or_y obj.icz_down_or_z];
         if allKnown(matrix,9)
-            matrix = reshape(matrix,3,3);
-            report = sensorIssue(report,norm(matrix'*matrix-eye(3),'fro') > 1e-6 || abs(det(matrix)-1) > 1e-6, ...
-                'AttitudeBasis','icx/icy/icz','Unit vectors must form an orthonormal right-handed basis.');
+            basis = orientationValues(indexed,sensorSlot('08a'),9);
+            report = sensorIssue(report,~validBasis(matrix) || ...
+                (allKnown(basis,9) && ~validBasis(basis)), ...
+                'AttitudeBasis','icx/icy/icz', ...
+                'Unit vectors must form an orthonormal right-handed basis before and after encoding.');
         end
     end
     if present(9)
         q = [obj.attitude_q1 obj.attitude_q2 obj.attitude_q3 obj.attitude_q4];
-        report = sensorIssue(report,allKnown(q,4) && abs(sum(q.^2)-1) > 1e-6, ...
-            'QuaternionNorm','attitude_q1/attitude_q2/attitude_q3/attitude_q4','The quaternion must have unit norm.');
+        if allKnown(q,4)
+            encoded = orientationValues(indexed,sensorSlot('09a'),4);
+            report = sensorIssue(report,abs(sum(q.^2)-1) > 1e-6 || ...
+                (allKnown(encoded,4) && abs(sum(encoded.^2)-1) > 1e-6), ...
+                'QuaternionNorm','attitude_q1/attitude_q2/attitude_q3/attitude_q4', ...
+                'The quaternion must have unit norm before and after encoding.');
+        end
     end
     level = obj.content_level;
     required = (mod(level,2) == 1 && isempty(obj.point_data)) || ...
@@ -911,6 +918,19 @@ function report = sensorRelationships(obj,present,report) %#codegen
         ((~present(10) && ~allowMissingVelocity) || ...
         (isempty(obj.time_stamped_data) && isempty(obj.pixel_referenced_data))));
     report = sensorIssue(report,required,'ContentLevel','content_level','The declared content level requires additional modules (Table Z.5.1-1).');
+end
+
+function values = orientationValues(indexed,first,count) %#codegen
+    % Recheck the components a reader will see at fixed field precision.
+    values = zeros(1,count);
+    for k = 1:count
+        values(k) = str2double(char(indexed{first+k-1}));
+    end
+end
+
+function valid = validBasis(values) %#codegen
+    matrix = reshape(values,3,3);
+    valid = norm(matrix'*matrix-eye(3),'fro') <= 1e-6 && abs(det(matrix)-1) <= 1e-6;
 end
 
 function valid = allKnown(value,count) %#codegen

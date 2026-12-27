@@ -4,6 +4,7 @@ function value = bandDecimal(number,width) %#codegen
         value = repmat(uint8('-'),1,width);
         return
     end
+    if number == 0, number = 0; end % Keep zero unsigned even for -0.0.
     for places = width-1:-1:0
         candidate = sprintf('%.*f',places,number);
         if numel(candidate) > width && startsWith(candidate,'0.')
