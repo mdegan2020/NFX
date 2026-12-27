@@ -16,6 +16,7 @@ classdef File
     %       validate  - Check generic NITF rules and requested profiles
     %       write     - Write validated content with destination protection
     %       read      - Read the supported NFX NITF subset with diagnostics
+    %       indexImages - Prepare deferred images for repeated region reads
     %
     %   See also FileHeader, ImageSegment, TextSegment, DESSegment
 
@@ -60,6 +61,9 @@ classdef File
             %   ... = nfx.File.read(...,readAll=true) also retains all pixels.
             %   ... = nfx.File.read(...,readSegment=[1 2]) retains only those
             %   image segments. Specify at most one of these selections.
+            %   IndexImages=true also prepares the remaining deferred images
+            %   for repeated chips. This can scan compressed payloads and
+            %   counts against MaxBytes. The default is false.
             %   Backend="auto" prefers an available native reader. Choose
             %   "native" to require it or "matlab" for a source-only read.
             %   Threads=4 controls native decoding. JPEG2000Backend and
@@ -78,7 +82,7 @@ classdef File
             %   through MIECollection.read. Their stored content is available;
             %   validation, writing and effective metadata need the collection.
             %
-            %   See also readAll, readSegment, write, MIECollection.read
+            %   See also readAll, readSegment, indexImages, write, MIECollection.read
             arguments
                 filename
                 options.MaxBytes = flintmax
@@ -90,8 +94,18 @@ classdef File
                 options.JPEG2000Threads
                 options.readAll = false
                 options.readSegment = []
+                options.IndexImages = false
             end
-            [file, ok, status] = nfx.internal.readFile(filename, options);
+            [file, ok, status, used] = nfx.internal.readFile(filename, options);
+            if ok && options.IndexImages && ~status.pixels_complete
+                [file, ok, child] = file.prepareIndexes(1:numel(file.imageValues), ...
+                    options.MaxBytes - used, options.MemoryWarningBytes);
+                if ~ok
+                    file = nfx.File();
+                    child.metadata_complete = status.metadata_complete;
+                    status = child; status.path = char(filename);
+                end
+            end
         end
     end
     methods (Static, Access = {?nfx.internal.FileReader, ?nfx.internal.CollectionReader})
@@ -666,6 +680,40 @@ classdef File
             obj.texts = nfx.TextSegment.empty(1, 0);
             obj.desValues = nfx.DESSegment.empty(1, 0);
         end
+        function [obj, ok, status] = indexImages(obj, indices, options)
+            %INDEXIMAGES - Build optional directories without decoding pixels
+            %   FILE = FILE.indexImages() prepares all deferred images.
+            %   [FILE, OK, STATUS] = FILE.indexImages([2 4]) limits work to
+            %   selected indices. Failure leaves the file unchanged.
+            %   MaxBytes applies to the combined payload bytes inspected.
+            %   MemoryWarningBytes overrides the advisory threshold.
+            %
+            %   See also nfx.ImageSegment.index, nfx.ImageSegment.readRegion
+            arguments
+                obj (1,1) nfx.File
+                indices = 1:numel(obj.imageValues)
+                options.MaxBytes = obj.readMaxBytes
+                options.MemoryWarningBytes = obj.readMemoryWarningBytes
+            end
+            if ~nfx.internal.validImageSelection(indices) || ...
+                    any(indices > numel(obj.imageValues)) || ...
+                    ~nfx.internal.validReadLimit(options.MaxBytes) || ...
+                    ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes)
+                ok = false; status = nfx.internal.readStatus();
+                status.code = 'InvalidInput';
+                status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
+                status.message = ['Supply distinct existing image indices, positive MaxBytes ' ...
+                    'and nonnegative MemoryWarningBytes (Inf allowed).'];
+            else
+                [obj, ok, status] = obj.prepareIndexes(indices, options.MaxBytes, ...
+                    options.MemoryWarningBytes);
+            end
+            if obj.contextPending, report = obj.validateReadStructure();
+            else, report = obj.validate();
+            end
+            status.metadata_complete = nfx.internal.metadataComplete(report);
+            status.context_complete = obj.context_complete;
+        end
         function [obj, ok, status] = readAll(obj, options)
             %readAll - Return a file value retaining every image's pixels
             %   OBJ = readAll(OBJ) loads all deferred image segments.
@@ -1060,6 +1108,35 @@ classdef File
         end
     end
     methods (Access = private)
+        function [obj, ok, status] = prepareIndexes(obj, indices, budget, threshold)
+            % Commit only after the complete selection succeeds.
+            status = nfx.internal.readStatus();
+            status.context_complete = obj.context_complete;
+            status.pixels_complete = all([obj.imageValues.pixelsLoaded]);
+            candidate = obj.imageValues;
+            if isfinite(threshold) && ~isempty(indices)
+                metadata = obj.header.fl - sum([candidate.li]);
+                stored = nfx.internal.imageReadMemory(candidate, []);
+                for k = 1:numel(candidate)
+                    stored = stored + candidate(k).indexBytes();
+                end
+                threshold = max(0, threshold - stored - 2 * metadata);
+            end
+            ok = true;
+            for k = indices
+                [image, ok, child, used, retained] = ...
+                    candidate(k).prepareIndex(budget, threshold);
+                if ~ok
+                    status = child; status.index = k;
+                    status.context_complete = obj.context_complete;
+                    return
+                end
+                candidate(k) = image;
+                budget = budget - used;
+                threshold = max(0, threshold - retained);
+            end
+            obj.imageValues = candidate;
+        end
         function report = validateCore(obj, snip, resolve) %#codegen
             [h, plan] = layout(obj);
             report = newReport('NITF 2.1');

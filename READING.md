@@ -97,6 +97,41 @@ identity checks are separate. An already loaded image needs no payload
 I/O. Block, tile and codec workspaces can be larger than the returned
 array. [Memory warnings](#limits-and-diagnostics) are advisory.
 
+### Prepare an index for repeated regions
+
+Indexing is optional. It leaves pixels deferred and can read compressed
+bytes during preparation. A default file read still skips image payloads.
+
+```matlab
+[file, ok, status] = nfx.File.read(path, IndexImages=true);
+if ~ok, disp(status), return, end
+[chip, ok, status] = file.images(1).readRegion( ...
+    Rows=[100 199], Columns=[500 699]);
+```
+
+For an existing file, use `[file, ok, status] = file.indexImages([1 3])`
+or omit the indices for all deferred images. For just one image, use
+`[image, ok, status] = file.images(1).index()`. Keep the returned value.
+`image.isIndexed` is true after preparation of a deferred image. Loading
+or replacing its pixels clears the index. Loaded images are skipped.
+Failed preparation preserves the input value, including earlier indexes.
+
+* NC uses arithmetic addressing. No payload scan is needed.
+* C5 and M5 without a block mask require a one-time sequential scan.
+  Repeated requests can then seek directly to the selected frames.
+* M5 with a block mask retains offsets, pad flags and the fill code.
+  Preparation checks the first stored APP6 when present.
+* C8 retains main-header information and the tile-part directory.
+  Each request reads its selected parts and checks the end marker.
+
+No pixels, file handles or global cache are retained by indexing. The
+same source identity checks apply. A directory can be valid while skipped
+frames or tiles are corrupt. Use a full read to verify all pixels.
+`MaxBytes` bounds payload bytes inspected for a later index request.
+On the initial read the limit includes metadata, selected payloads and
+preparation of the remaining deferred images. `MaxPixels` still applies
+to subsequent decoding. Choose `readSegment` to retain selected pixels.
+
 ### Read pixels when needed
 
 The default reads complete supported headers, TREs (including overflow),
@@ -493,8 +528,9 @@ to `flintmax`, so ordinary local files are not rejected by a small fixed cap.
 Supply positive finite integer `double` values when explicit caps are needed.
 These are limits, not preallocations or guarantees of available memory.
 
-`MaxBytes` bounds retained metadata plus selected encoded image payloads in
-the initial read. Skipped image payloads do not count. For later file methods
+`MaxBytes` bounds retained metadata, selected encoded image payloads and
+any optional index preparation in the initial read. Skipped image payloads
+do not count. For later file methods
 it bounds the newly requested encoded payloads. For `image.read()` it covers
 the segment's payload. Small header rechecks are additional I/O. `MaxPixels`
 counts all retained image samples after a file-level read, including each

@@ -37,7 +37,7 @@ function [pixels, ok, status] = readImageRegion(source, retained, snapshot, opti
             return
         end
         if nfx.internal.isLosslessJPEG(l.ic)
-            reader = @(fid) readJPEGRegion(fid, source.entry, area, options, decoder);
+            reader = @(fid) readJPEGRegion(fid, source, area, options, decoder);
         else
             reader = @(fid) readNCRegion(fid, source, area, options, decoder);
         end

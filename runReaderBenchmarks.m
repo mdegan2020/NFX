@@ -9,6 +9,8 @@ function [report, measurements] = runReaderBenchmarks(options)
     %   Regions=[image firstRow lastRow firstColumn lastColumn reduction]
     %   adds a timed deferred readRegion call per row. Set Modes="region"
     %   to time only those calls. Coordinates are one-based and inclusive.
+    %   IndexImages=true prepares each requested deferred image once,
+    %   outside timed region calls. Index_s reports its one-time cost.
     %   Use compareReaderBenchmarks to compare two reports.
     %   [REPORT, MEASUREMENTS] also returns the raw TimeExperiment results.
     %
@@ -31,6 +33,7 @@ function [report, measurements] = runReaderBenchmarks(options)
         options.Modes (1,:) string {mustBeNonempty, mustBeMember(options.Modes, ...
             ["metadata" "first" "all" "region"])} = ["metadata" "first" "all" "region"]
         options.Regions (:,6) double {mustBeNonnegative, mustBeInteger} = zeros(0,6)
+        options.IndexImages (1,1) logical = false
     end
     root = fileparts(mfilename('fullpath'));
     previous = path;
@@ -49,8 +52,21 @@ function [report, measurements] = runReaderBenchmarks(options)
     if any(options.Modes == "region") && ~isempty(regions)
         [file, ok, s] = nfx.File.read(source.path);
         assert(ok, 'benchmark:Metadata', '%s', s.message);
+        prepared = file.images;
+        setup = zeros(size(prepared));
+        refs = repmat(struct('image', [], 'hash', '', 'shape', []), 1, size(regions, 1));
         for r = 1:size(regions,1)
-            refs(r) = regionReference(source, file, regions(r,:), fixture.Folder); %#ok<AGROW>
+            refs(r) = regionReference(source, file, regions(r,:), fixture.Folder);
+            if options.IndexImages
+                index = regions(r, 1);
+                if ~prepared(index).isIndexed
+                    begin = tic;
+                    [prepared(index), ok, s] = prepared(index).index();
+                    setup(index) = toc(begin);
+                    assert(ok && prepared(index).isIndexed, 'benchmark:Index', '%s', s.message);
+                end
+                refs(r).image = prepared(index);
+            end
         end
     else
         regions = zeros(0,6);
@@ -71,6 +87,8 @@ function [report, measurements] = runReaderBenchmarks(options)
                 job = makeJob(source, "region", backend, n);
                 job.image = refs(r).image;
                 job.region = regions(r,:);
+                job.indexTime = setup(job.region(1));
+                job.indexed = job.image.isIndexed;
                 job.regionHash = refs(r).hash;
                 job.outputShape = refs(r).shape;
                 job.loaded(job.region(1)) = true;
@@ -109,6 +127,8 @@ function job = makeJob(source, mode, backend, threads)
     job.threads = threads;
     job.loaded = false(size(source.hashes));
     job.region = zeros(1, 6);
+    job.indexTime = 0;
+    job.indexed = false;
     job.arguments = {'Backend', char(backend), 'Threads', threads};
     if backend == "mex"
         job.arguments = {'Backend', 'matlab', ...
@@ -179,5 +199,5 @@ function row = summarize(job, elapsed, first, cpu, peak, host, decoder, staged)
         'MATLAB', string(version), 'Machine', host, 'EffectiveBackend', decoder, ...
         'Image', job.region(1), 'FirstRow', job.region(2), 'LastRow', job.region(3), ...
         'FirstColumn', job.region(4), 'LastColumn', job.region(5), ...
-        'Reduction', job.region(6));
+        'Reduction', job.region(6), 'Indexed', double(job.indexed), 'Index_s', job.indexTime);
 end

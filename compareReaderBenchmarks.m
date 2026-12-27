@@ -14,7 +14,7 @@ function changes = compareReaderBenchmarks(baseline, current, options)
     end
     fields = {'Digest', 'Machine', 'MATLAB', 'Mode', 'Profile', 'Backend', ...
         'EffectiveBackend', 'Threads', 'Image', 'FirstRow', 'LastRow', ...
-        'FirstColumn', 'LastColumn', 'Reduction'};
+        'FirstColumn', 'LastColumn', 'Reduction', 'Indexed'};
     a = normalize(baseline, fields);
     b = normalize(current, fields);
     a.Properties.VariableNames(end-3:end) = {'Base_s', 'BaseP95_s', 'BaseCV', 'BaseN'};
@@ -38,10 +38,17 @@ end
 
 function out = normalize(input, fields)
     if ~istable(input), input = readtable(input, TextType='string'); end
+    % Older region reports predate optional indexing.
+    if ~ismember('Indexed', input.Properties.VariableNames)
+        input.Indexed = zeros(height(input), 1);
+    end
     required = [fields {'Median_s', 'P95_s', 'CV', 'Samples'}];
     assert(~isempty(input) && all(ismember(required, input.Properties.VariableNames)), ...
         'benchmark:Columns', 'Use a nonempty current-format reader benchmark report.');
     out = input(:, required);
+    out.Indexed = double(out.Indexed);
+    assert(all(ismember(out.Indexed, [0 1])), ...
+        'benchmark:Values', 'Expected a zero or one index flag.');
     for k = 1:7, out.(fields{k}) = string(out.(fields{k})); end
     assert(~any(ismissing(out), 'all') && all(isfinite(out{:,8:end}), 'all') && ...
         all(out.Median_s > 0 & out.P95_s > 0 & out.CV >= 0 & out.Samples >= 1), ...

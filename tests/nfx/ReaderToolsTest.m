@@ -41,6 +41,19 @@ classdef ReaderToolsTest < NfxTest
             t.verifyError(run, 'benchmark:Pixels');
         end
 
+        function preparedRegionsReportSetupSeparately(t)
+            args = {'Shape', [14 9], 'Modes', "region", 'Samples', 1, ...
+                'Regions', [1 1 3 2 4 0; 1 8 10 3 9 0]};
+            indexed = runReaderBenchmarks(args{:}, IndexImages=true);
+            t.verifyEqual(indexed.Indexed, [1; 1]);
+            t.verifyGreaterThan(indexed.Index_s(1), 0);
+            t.verifyEqual(indexed.Index_s(1), indexed.Index_s(2));
+            before = removevars(indexed, {'Indexed', 'Index_s'});
+            changes = compareReaderBenchmarks(before, indexed);
+            t.verifyEqual(nnz(changes.Decision == "new"), 2);
+            t.verifyEqual(nnz(changes.Decision == "missing"), 2);
+        end
+
         function compareLikeWithLike(t)
             row = struct('Mode', "region", 'Digest', "sample", 'Machine', "host", ...
                 'MATLAB', "release", 'Profile', "NC", 'Backend', "auto", ...

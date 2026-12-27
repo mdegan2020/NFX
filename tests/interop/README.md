@@ -151,6 +151,10 @@ form uses the supplied file directly and ignores the generation options.
   reduction. They time a deferred image's `readRegion` only. Unknown actual
   I/O and temporary stream sizes appear as NaN. The complete source and
   independent reduced decode are checked outside the timed operation.
+- For repeated crops, add `IndexImages=true`. Region timings exclude the
+  one-time preparation of each selected image. `Index_s` repeats that
+  setup time on each related row, so count it once per source image.
+  `Indexed` distinguishes prepared from ordinary reads in comparisons.
 - Use `compareReaderBenchmarks(baseline, current)` with tables or CSV
   paths. A median shift over 10% is flagged by default. CV over 0.10 or
   fewer than five observations requests a repeat. Changing a job's

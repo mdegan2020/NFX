@@ -16,12 +16,14 @@ classdef ImageSegment
     %       compress  - Capture an experimental lossless OpenJPEG encoding
     %       uncompress - Restore native uncompressed storage
     %       read      - Return a value retaining deferred source pixels
+    %       index     - Build a reusable directory for deferred regions
     %       readRegion - Return a chip or a JPEG2000 resolution level
     %       padMask   - Identify omitted and padded pixels of an M5 image
     %
     %   ImageSegment properties:
     %       data     - Native pixels; deferred access loads a temporary copy
     %       pixelsLoaded - True when pixels are retained in this value
+    %       isIndexed - True when this deferred value has been indexed
     %       header   - Editable image header with derived dimensions
     %       tre_ids  - Attachment IDs in insertion order
     %       tre_tags - Six-character tags in insertion order
@@ -46,6 +48,7 @@ classdef ImageSegment
         number_frames % Frame count derived from the fourth pixel dimension
         compression % Immutable encoding snapshot, empty for NC or deferred pixels
         pixelsLoaded % True when native pixels are retained in this value
+        isIndexed % True after explicit preparation of a deferred image
         number_bands % Band count available without reading pixels
     end
     properties (Access = private)
@@ -1726,6 +1729,40 @@ classdef ImageSegment
             %get.pixelsLoaded - Identify retained native pixel data
             value = isempty(obj.source.path) && ~isempty(obj.pixels);
         end
+        function value = get.isIndexed(obj)
+            %get.isIndexed - Accommodate objects saved before index support
+            value = isfield(obj.source, 'directory') && obj.source.directory.ready;
+        end
+        function [obj, ok, status] = index(obj, options)
+            %INDEX - Return a deferred image prepared for repeated readRegion
+            %   [IMAGE, OK, STATUS] = IMAGE.index() retains addressing data
+            %   without decoding pixels. Keep the returned image. Loaded
+            %   images are unchanged. NC uses arithmetic, C5 may scan all
+            %   frames, M5 can use its mask and C8 uses the tile directory.
+            %   MaxBytes bounds inspected image bytes. MemoryWarningBytes
+            %   controls the advisory threshold. Failure preserves the input.
+            %
+            %   See also isIndexed, readRegion, nfx.File.indexImages
+            arguments
+                obj (1,1) nfx.ImageSegment
+                options.MaxBytes = obj.source.maxBytes
+                options.MemoryWarningBytes = obj.source.memoryWarningBytes
+            end
+            if ~nfx.internal.validReadLimit(options.MaxBytes) || ...
+                    ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes)
+                ok = false; status = nfx.internal.readStatus();
+                status.pixels_complete = obj.pixelsLoaded;
+                status.code = 'InvalidInput';
+                status.message = 'Supply positive MaxBytes and nonnegative MemoryWarningBytes.';
+            else
+                metadata = numel(obj.source.fileHeader) + numel(obj.source.imageHeader);
+                threshold = max(0, options.MemoryWarningBytes - 2 * metadata);
+                [obj, ok, status] = obj.prepareIndex(options.MaxBytes, threshold);
+            end
+            coverage = mergeReport(unknownTREReport(obj.store.records), ...
+                securityDocumentReport(obj.store.records, ''), '');
+            status.metadata_complete = nfx.internal.metadataComplete(coverage);
+        end
         function [obj, ok, status] = read(obj, options)
             %READ - Retain pixels from this segment's deferred source
             %   OBJ = READ(OBJ) returns an updated independent image value.
@@ -2096,6 +2133,34 @@ classdef ImageSegment
         function value = hasDeferredPixels(obj) %#codegen
             %hasDeferredPixels - Distinguish a source from an empty new image
             value = ~isempty(obj.source.path);
+        end
+
+        function [obj, ok, status, used, retained] = prepareIndex(obj, budget, threshold)
+            %prepareIndex - Share exactly the same checks for file and image calls
+            used = 0; retained = 0;
+            if isempty(obj.source.path)
+                ok = true; status = nfx.internal.readStatus();
+                status.pixels_complete = obj.pixelsLoaded; return
+            end
+            source = obj.source;
+            select = @(fid) indexImageSource(fid, source, budget, threshold);
+            [table, ok, status] = nfx.internal.loadImageSource(source, budget, select);
+            status.pixels_complete = false;
+            if ok && ~obj.isIndexed
+                table.ready = true;
+                obj.source.directory = table;
+                used = table.cost;
+                retained = obj.indexBytes();
+            end
+        end
+
+        function count = indexBytes(obj)
+            %indexBytes - Count retained variable-size addressing arrays
+            count = 0;
+            if obj.isIndexed
+                d = obj.source.directory;
+                count = numel(d.prefix) + 16 * numel(d.offsets) + numel(d.hasPad);
+            end
         end
 
         function hint = treLayout(obj) %#codegen

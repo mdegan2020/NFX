@@ -25,6 +25,10 @@ classdef ImageRegionTest < NfxTest
             image = file.images;
             ranges = [1 1 1 1; 3 5 4 6; 4 6 5 8; 6 7 8 9; 7 7 9 9; 1 7 1 9];
             compareChips(t, image, data, ranges);
+            [indexed, ok, s] = image.index(MaxBytes=1);
+            t.assertTrue(ok, s.message);
+            t.verifyTrue(indexed.isIndexed);
+            compareChips(t, indexed, data, ranges);
             t.verifyEqual(image.readRegion(Rows=uint32([1 2])), data(1:2, :, :, :));
             t.verifyEqual(image.readRegion(Columns=[3 9]), data(:, 3:9, :, :));
             t.verifyEqual(image.readRegion(), data);

@@ -1,5 +1,6 @@
-function [file, ok, status] = readFile(filename, options)
+function [file, ok, status, encoded] = readFile(filename, options)
     %readFile - Validate host options, load bounded bytes, and restore a File
+    encoded = 0;
     maxBytes = options.MaxBytes; maxPixels = options.MaxPixels;
     readAll = options.readAll; selected = options.readSegment;
     memoryWarningBytes = options.MemoryWarningBytes;
@@ -12,11 +13,12 @@ function [file, ok, status] = readFile(filename, options)
             ~nfx.internal.validReadLimit(maxPixels) || ...
             ~nfx.internal.validMemoryWarning(memoryWarningBytes) || ...
             ~validDecoder || ...
+            ~islogical(options.IndexImages) || ~isscalar(options.IndexImages) || ...
             ~islogical(readAll) || ~isscalar(readAll) || ...
             ~nfx.internal.validImageSelection(selected) || ...
             (readAll && ~isempty(selected))
         status.code = 'InvalidInput';
-        status.message = ['Supply a filename, finite positive limits, a logical readAll, ' ...
+        status.message = ['Supply a filename, positive limits, logical readAll and IndexImages, ' ...
             'a nonnegative MemoryWarningBytes (Inf allowed), and distinct ' ...
             'image indices and valid decoder options. Use either readAll or readSegment.'];
         return
@@ -29,8 +31,8 @@ function [file, ok, status] = readFile(filename, options)
         data, identity, maxPixels, maxBytes, memoryWarningBytes, decoder);
     if ~ok, file = nfx.File(); status.path = filename; return; end
     if readAll, selected = 1:numel(file.images); end
+    encoded = numel(data.bytes);
     if ~isempty(selected)
-        encoded = numel(data.bytes);
         if any(selected > numel(file.images))
             ok = false; status.code = 'InvalidInput';
             status.message = 'Select existing one-based image segment indices.';

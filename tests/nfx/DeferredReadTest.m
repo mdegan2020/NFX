@@ -218,6 +218,13 @@ classdef DeferredReadTest < NfxTest
             t.verifyTrue(loaded.pixelsLoaded);
             [~, ok, status] = loaded.read();
             t.assertTrue(ok, status.message); t.verifyFalse(status.metadata_complete);
+            delete(filename);
+            [~, ok, status] = file.images.index();
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'IOError');
+            t.verifyFalse(status.metadata_complete);
+            [~, ok, status] = file.indexImages();
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'IOError');
+            t.verifyFalse(status.metadata_complete);
         end
         function deferredGLASStillValidatesMetadataAssociations(t)
             source = fixtureGLASFile();

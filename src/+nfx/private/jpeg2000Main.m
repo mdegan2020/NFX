@@ -1,12 +1,16 @@
 function main = jpeg2000Main(data, info, epje, tiles, lengths)
     %jpeg2000Main - Replace the TLM directory for a physical tile order
-    main = data(1:info.main_end);
-    keep = true(size(main));
-    for k = 1:numel(info.main)
-        m = info.main(k);
-        if m.marker == hex2dec('FF55'), keep(m.first:m.last) = false; end
+    if isempty(info)
+        main = data; % Already stripped of TLM markers during indexing.
+    else
+        main = data(1:info.main_end);
+        keep = true(size(main));
+        for k = 1:numel(info.main)
+            m = info.main(k);
+            if m.marker == hex2dec('FF55'), keep(m.first:m.last) = false; end
+        end
+        main = main(keep);
     end
-    main = main(keep);
     width = 4 + 2 * epje; capacity = floor((65535 - 4) / width);
     for first = 1:capacity:numel(tiles)
         count = min(capacity, numel(tiles) - first + 1);

@@ -44,6 +44,52 @@ classdef (TestTags = {'OpenJPEG'}) WaveletRegionTest < NfxTest
             checkRegions(t, profile, backend);
         end
 
+        function indexScopeAndBudgets(t)
+            [~, ~, path] = openImage(t, 'NPJE', 'matlab');
+            [file, ok, s] = nfx.File.read(path);
+            t.assertTrue(ok, s.message);
+            images = t.source.images;
+            meta = file.header.fl - sum([images.li]);
+            cost = [images(1).compression.info.main_end images(2).compression.info.main_end] + 4;
+            [f, ok, s] = file.indexImages(2, MaxBytes=cost(2));
+            t.assertTrue(ok, s.message);
+            t.verifyEqual([f.images.isIndexed], [false true]);
+            [f, ok, s] = f.indexImages([2 1], MaxBytes=cost(1));
+            t.assertTrue(ok, s.message); t.verifyTrue(all([f.images.isIndexed]));
+            [f, ok, s] = file.indexImages([2 1], MaxBytes=sum(cost)-1);
+            t.verifyFalse(ok); t.verifyEqual(s.code, 'ResourceLimit'); t.verifyEqual(s.index, 1);
+            t.verifyFalse(any([f.images.isIndexed]));
+            [f, ok, s] = nfx.File.read(path, IndexImages=true, MaxBytes=meta+sum(cost));
+            t.assertTrue(ok, s.message); t.verifyTrue(all([f.images.isIndexed]));
+            t.verifyFalse(any([f.images.pixelsLoaded])); t.verifyFalse(s.pixels_complete);
+            [f, ok, s] = nfx.File.read(path, IndexImages=true, MaxBytes=meta+sum(cost)-1);
+            t.verifyFalse(ok); t.verifyEqual(s.code, 'ResourceLimit'); t.verifyEmpty(f.images);
+            amount = meta + images(1).li + cost(2);
+            [f, ok, s] = nfx.File.read(path, IndexImages=true, MaxBytes=amount, readSegment=1);
+            t.assertTrue(ok, s.message); t.verifyEqual([f.images.isIndexed], [false true]);
+            t.verifyEqual([f.images.pixelsLoaded], [true false]);
+            [f, ok, s] = nfx.File.read(path, IndexImages=true, MaxBytes=amount-1, readSegment=1);
+            t.verifyFalse(ok); t.verifyEmpty(f.images); t.verifyEqual(s.code, 'ResourceLimit');
+            t.verifyWarning(@() file.indexImages(1, MemoryWarningBytes=1), 'nfx:MemoryUsage');
+        end
+
+        function indexedTileBudget(t, profile, backend)
+            [image, k] = openImage(t, profile, backend);
+            info = t.source.images(k).compression.info;
+            [im, ok, s] = image.index(MaxBytes=info.main_end + 4);
+            t.assertTrue(ok, s.message); t.verifyTrue(im.isIndexed);
+            for tile = [0 3]
+                first = 1 + (tile == 3) * 1024;
+                args = {'Rows', [first first], 'Columns', [first first+2]};
+                budget = sum(info.tlm(info.tlm(:, 1) == tile, 2)) + 2;
+                [v, ok, s] = im.readRegion(args{:}, MaxBytes=budget);
+                t.assertTrue(ok, s.message);
+                t.verifyEqual(v, t.reference{k, 1}(first, first:first+2, :));
+                [v, ok, s] = im.readRegion(args{:}, MaxBytes=budget-1);
+                t.verifyFalse(ok); t.verifyEmpty(v); t.verifyEqual(s.code, 'ResourceLimit');
+            end
+        end
+
         function encodedBudgetsAndImmutableSnapshots(t, profile, backend)
             [image, k, path] = openImage(t, profile, backend);
             % Only the bottom right tile intersects these source bounds.
@@ -104,6 +150,12 @@ classdef (TestTags = {'OpenJPEG'}) WaveletRegionTest < NfxTest
                 t.verifyEmpty(v);
                 t.verifyEqual(s.code, 'MalformedFile'); t.verifyEqual(s.index, k);
                 t.verifyEqual(s.path, path); t.verifyFalse(s.pixels_complete);
+                [indexed, ok, s] = file.images(k).index();
+                if n >= part.first && n <= part.last
+                    t.assertTrue(ok, s.message);
+                    [~, ok, s] = indexed.readRegion(Rows=[1025 1025], Columns=[1025 1025]);
+                end
+                t.verifyFalse(ok); t.verifyEqual(s.code, 'MalformedFile'); t.verifyEqual(s.index, k);
             end
         end
 
@@ -257,6 +309,8 @@ end
 
 function checkRegions(t, profile, backend)
     [image, k] = openImage(t, profile, backend);
+    [indexed, ok, s] = image.index();
+    t.assertTrue(ok, s.message);
     ranges = [1 1 1 1; 1019 1025 1001 1027; 1025 1025 1025 1027; ...
         500 699 1025 1026; 1025 1025 113 342; 1 1025 1 1027];
     for level = 0:5
@@ -272,6 +326,9 @@ function checkRegions(t, profile, backend)
             t.verifyFalse(s.pixels_complete);
             t.verifyFalse(image.pixelsLoaded);
             t.verifyEmpty(image.compression);
+            [chip, ok, s] = indexed.readRegion(args{:}, MaxPixels=numel(expected));
+            t.assertTrue(ok, s.message); t.verifyEqual(chip, expected);
+            t.verifyFalse(s.pixels_complete); t.verifyTrue(indexed.isIndexed);
             if numel(expected) > 1
                 [v, ok, s] = image.readRegion(args{:}, MaxPixels=numel(expected)-1);
                 t.verifyFalse(ok); t.verifyEmpty(v); t.verifyEqual(s.code, 'ResourceLimit');

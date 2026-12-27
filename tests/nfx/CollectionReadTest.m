@@ -91,6 +91,9 @@ classdef CollectionReadTest < NfxTest
                 t.verifyTrue(any(strcmp({report.issues.id}, 'CollectionContextRequired')));
                 if ~isempty(single.images)
                     t.verifyError(@() single.effectiveTREs(1), 'nfx:CollectionContextRequired');
+                    [~, ok, status] = single.indexImages(0);
+                    t.verifyFalse(ok);
+                    t.verifyFalse(status.context_complete);
                 end
             end
         end

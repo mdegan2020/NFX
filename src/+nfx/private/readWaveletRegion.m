@@ -36,6 +36,8 @@ function [pixels, ok, status] = readWaveletRegion(source, snapshot, area, option
         'profile', profile, 'first', first, 'last', last, 'total', total, ...
         'backend', backend, 'threads', decoder.jpeg2000Threads, ...
         'area', area, 'threshold', options.MemoryWarningBytes);
+    subset.indexed = deferred && isfield(source, 'directory') && source.directory.ready;
+    if subset.indexed, subset.directory = source.directory; end
     if deferred
         read = @(fid) prepareStream(fid, entry.location.dataOffset, ...
             snapshot, subset, options.MaxBytes);
@@ -70,7 +72,7 @@ function [stream, status] = prepareStream(fid, base, snapshot, spec, maxBytes)
     total = spec.total;
     allTiles = ~any(spec.first) && all(spec.last + 1 == ceil(spec.dimensions(1:2) / 1024));
     try
-        if allTiles
+        if allTiles && ~spec.indexed
             checkBudget(total, maxBytes);
             warnBuffers(spec, total, 0);
             if isempty(fid)
@@ -83,45 +85,47 @@ function [stream, status] = prepareStream(fid, base, snapshot, spec, maxBytes)
             end
             return
         end
+        epje = strcmp(spec.profile, 'EPJE');
+        tileCount = prod(ceil(spec.dimensions(1:2) / 1024));
         if isempty(fid)
             info = snapshot.info;
-            header = snapshot.codestream(1:info.main_end);
+            directory.prefix = jpeg2000Main(snapshot.codestream, info, epje, [], []);
+            directory.lengths = info.tlm(:, 2).';
+            directory.offsets = info.main_end + [0 cumsum(directory.lengths(1:end-1))];
             getBytes = @(offset, n) snapshot.codestream(offset + 1:offset + n);
         else
             getBytes = @(offset, n) nfx.internal.readRange(fid, base + offset, n);
-            [header, spec.threshold] = readMainHeader(getBytes, total, maxBytes, spec.threshold);
-            info = checkJPEG2000Header(parseJPEG2000Header(header), spec.profile);
-            checkShape(info, spec);
-            require(info.main_end == numel(header) && ...
-                info.main_end + sum(info.tlm(:, 2)) + 2 == total, ...
-                'TLM lengths do not cover the JPEG2000 payload.');
+            if spec.indexed
+                directory = spec.directory;
+            else
+                [directory, spec.threshold] = waveletDirectory(getBytes, spec, maxBytes);
+            end
         end
-        epje = strcmp(spec.profile, 'EPJE');
         across = ceil(spec.dimensions(2) / 1024);
         rows = spec.first(1):spec.last(1);
         columns = spec.first(2):spec.last(2);
         ids = reshape((rows.' * across + columns).', 1, []);
         parts = 1 + 5 * epje;
-        selected = reshape(ids.' + (0:parts-1) * info.tile_count + 1, 1, []);
-        lengths = reshape(info.tlm(selected, 2), 1, []);
-        bytes = info.main_end + sum(lengths) + 2;
-        % Reading the main header also consumed the first SOT marker.
-        % Reuse those two bytes if the first tile will be fetched below.
-        checkBudget(bytes + 2 * (selected(1) ~= 1), maxBytes);
+        selected = reshape(ids.' + (0:parts-1) * tileCount + 1, 1, []);
+        lengths = directory.lengths(selected);
+        % Only a fresh main-header scan has consumed the first SOT.
+        reuseSOT = ~isempty(fid) && ~spec.indexed;
+        bytes = sum(lengths) + 2;
+        if reuseSOT, bytes = bytes + directory.cost - 2 * (selected(1) == 1); end
+        checkBudget(bytes, maxBytes);
         require(isequal(getBytes(total - 2, 2), uint8([255 217])), 'Missing JPEG2000 EOC.');
-        warnBuffers(spec, bytes, max(lengths));
+        warnBuffers(spec, directory.offsets(1) + sum(lengths) + 2, max(lengths));
         localIDs = repmat(0:numel(ids)-1, 1, parts);
-        main = jpeg2000Main(header, info, epje, localIDs, lengths);
+        main = jpeg2000Main(directory.prefix, [], epje, localIDs, lengths);
         shape = min(spec.dimensions(1:2), (spec.last + 1) * 1024) - spec.first * 1024;
         main(9:16) = [bigEndian(shape(2), 4) bigEndian(shape(1), 4)];
         data = zeros(1, numel(main) + sum(lengths) + 2, 'uint8');
         data(1:numel(main)) = main;
         at = numel(main);
-        offsets = info.main_end + [0; cumsum(info.tlm(1:end-1, 2))];
         for k = 1:numel(selected)
             index = selected(k);
-            status.offset = offsets(index);
-            if index == 1 && ~isempty(fid)
+            status.offset = directory.offsets(index);
+            if index == 1 && reuseSOT
                 part = [uint8([255 144]) getBytes(status.offset + 2, lengths(k) - 2)];
             else
                 part = getBytes(status.offset, lengths(k));
@@ -129,7 +133,7 @@ function [stream, status] = prepareStream(fid, base, snapshot, spec, maxBytes)
             % Check the original SOT before changing Isot. The standard
             % inspector checks Psot, part order, PLT and packet counts.
             require(isequal(part(1:6), [uint8([255 144 0 10]) ...
-                bigEndian(info.tlm(index, 1), 2)]), 'TLM disagrees with source SOT.');
+                bigEndian(mod(index - 1, tileCount), 2)]), 'TLM disagrees with source SOT.');
             part(5:6) = bigEndian(localIDs(k), 2);
             data(at + 1:at + lengths(k)) = part;
             at = at + lengths(k);
@@ -149,36 +153,6 @@ function [stream, status] = prepareStream(fid, base, snapshot, spec, maxBytes)
         end
         status.message = ex.message;
     end
-end
-
-function [header, threshold] = readMainHeader(getBytes, total, maxBytes, threshold)
-    % Length-delimited segments may contain marker-like bytes. Never
-    % search for SOT in comment bodies or in compressed sample data.
-    require(total >= 6, 'Truncated JPEG2000 header.');
-    checkBudget(4, maxBytes);
-    parts = {getBytes(0, 2)};
-    require(isequal(parts{1}, uint8([255 79])), 'Missing JPEG2000 SOC.');
-    at = 2;
-    while true
-        require(at + 2 <= total - 2, 'Missing JPEG2000 SOT.');
-        checkBudget(at + 2, maxBytes);
-        marker = getBytes(at, 2);
-        if isequal(marker, uint8([255 144])), break; end
-        require(marker(1) == 255 && any(marker(2) == [81 82 85 92 100]) && ...
-            (at == 2) == (marker(2) == 81), 'Unexpected JPEG2000 main-header marker.');
-        require(at + 4 <= total - 2, 'Truncated JPEG2000 marker.');
-        checkBudget(at + 4, maxBytes);
-        sizeBytes = getBytes(at + 2, 2);
-        n = double(sizeBytes) * [256; 1];
-        require(n >= 2 && at + 2 + n <= total - 2, 'Invalid JPEG2000 marker length.');
-        checkBudget(at + 2 + n, maxBytes);
-        % Many comments can make a header larger than the encoded chip.
-        % Account for each retained segment and the assembled header.
-        if nfx.internal.warnMemory(2 * (at + 2 + n), threshold), threshold = Inf; end
-        parts{end+1} = [marker sizeBytes getBytes(at + 4, n - 2)]; %#ok<AGROW>
-        at = at + 2 + n;
-    end
-    header = [parts{:}];
 end
 
 function warnBuffers(spec, encoded, scratch)

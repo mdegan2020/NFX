@@ -61,6 +61,8 @@ classdef ReaderRobustnessTest < NfxTest
                 [file, ok, status] = nfx.File.read(path);
                 t.assertTrue(ok, status.message);
                 image = file.images;
+                [indexed, ok, s] = image.index();
+                t.assertTrue(ok, s.message);
                 [nr, nc, ~] = size(ref);
                 for j = 1:9
                     rows = sort(randi(stream, nr, 1, 2));
@@ -70,6 +72,8 @@ classdef ReaderRobustnessTest < NfxTest
                     expected = ref(rows(1):rows(2), cols(1):cols(2), :);
                     for mode = ["matlab" "auto"]
                         checkCrop(t, image, expected, rows, cols, 0, ...
+                            {'Backend', mode, 'Threads', mod(j,7)+1});
+                        checkCrop(t, indexed, expected, rows, cols, 0, ...
                             {'Backend', mode, 'Threads', mod(j,7)+1});
                     end
                 end
@@ -104,6 +108,8 @@ classdef ReaderRobustnessTest < NfxTest
                     file.write(path, Overwrite=true);
                     [f, ok, status] = nfx.File.read(path);
                     t.assertTrue(ok, status.message);
+                    [indexed, ok, s] = f.images.index();
+                    t.assertTrue(ok, s.message);
                     for level = 0:5
                         ref = data;
                         if level > 0, ref = imread(stored, ReductionLevel=level); end
@@ -117,6 +123,8 @@ classdef ReaderRobustnessTest < NfxTest
                             expected = ref(a(1):a(2), a(3):a(4), :);
                             for mode = modes
                                 checkCrop(t, f.images, expected, rect(1:2).', ...
+                                    rect(3:4).', level, {'JPEG2000Backend', mode});
+                                checkCrop(t, indexed, expected, rect(1:2).', ...
                                     rect(3:4).', level, {'JPEG2000Backend', mode});
                             end
                         end
