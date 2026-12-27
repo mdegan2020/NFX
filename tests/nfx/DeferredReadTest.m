@@ -174,10 +174,10 @@ classdef DeferredReadTest < NfxTest
             t.verifyEqual(image.header.ncols, 2);
         end
         function standaloneReadRejectsInvalidCloudSamples(t)
-            base = fixtureFile(uint8([0 253; 254 255]));
+            data = uint8([0 253; 254 0]);
+            base = fixtureFile(data);
             h = base.images.header; h.icat = 'CLOUD'; h.iid1 = 'CLOUDCOVER';
-            image = nfx.ImageSegment(uint8([0 253; 254 255]), header=h) + ...
-                fixtureAdditionalTRE('CSCCGA');
+            image = nfx.ImageSegment(data, header=h) + fixtureAdditionalTRE('CSCCGA');
             source = nfx.File(header=base.header) + image;
             filename = fullfile(t.folder, 'cloud.ntf'); source.write(filename);
             raw = readBytes(filename); index = nfx.internal.indexNITF(raw);
@@ -189,6 +189,22 @@ classdef DeferredReadTest < NfxTest
             t.verifyFalse(ok); t.verifyEqual(status.code, 'MalformedFile');
             t.verifyFalse(image.pixelsLoaded);
             t.verifyError(@() readData(file.images), 'nfx:ReadPixels');
+            out = fullfile(t.folder, 'cloud-copy.ntf');
+            t.verifyError(@() file.write(out), 'nfx:ReadPixels');
+            % A value of one is legal in a percentage product. Changing
+            % the interpretation cannot repair an invalid binary source.
+            image.header.isubcat_text = 'CLDPCT';
+            edited = file.replaceImage(1, image);
+            t.assertTrue(edited.validate().valid);
+            [~, ok, status] = edited.images.read();
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'MalformedFile');
+            t.verifyError(@() edited.write(out), 'nfx:ReadPixels');
+            t.verifyFalse(isfile(out));
+            % Structural copy deliberately makes no claim about sample codes.
+            file.write(out, PassThrough=true);
+            t.verifyEqual(readBytes(out), raw);
+            [~, ok, status] = nfx.File.read(out, readAll=true);
+            t.verifyFalse(ok); t.verifyEqual(status.code, 'MalformedFile');
         end
         function standaloneReadRetainsMetadataCoverage(t, incompleteTag)
             [base, image] = fixtureFile();

@@ -118,11 +118,23 @@ classdef File
             obj.store = nfx.internal.TREStore.fromSnapshots(records, packing);
         end
     end
-    methods (Access = ?nfx.internal.FileReader)
+    methods (Access = {?nfx.internal.FileReader, ?nfx.internal.CollectionReader})
         function obj = readLimits(obj, maxPixels, maxBytes, memoryWarningBytes)
             %readLimits - Retain caller budgets for later explicit reads
             obj.readMaxPixels = maxPixels; obj.readMaxBytes = maxBytes;
             obj.readMemoryWarningBytes = memoryWarningBytes;
+        end
+        function obj = collectionLimits(obj, options)
+            % Restore requested limits after a budgeted metadata-only read.
+            obj = obj.readLimits(options.MaxPixels, options.MaxBytes, options.MemoryWarningBytes);
+            for k = 1:numel(obj.imageValues)
+                obj.imageValues(k) = obj.imageValues(k).readLimits( ...
+                    options.MaxPixels, options.MaxBytes, options.MemoryWarningBytes);
+            end
+        end
+        function template = copyLimits(obj, template)
+            template = template.readLimits(obj.readMaxPixels, obj.readMaxBytes, ...
+                obj.readMemoryWarningBytes);
         end
     end
     methods
@@ -976,35 +988,53 @@ classdef File
         end
         function write(obj, filename, options) %#codegen
             %WRITE - Write a validated file with destination protection
-            %   WRITE(OBJ,FILENAME) writes to a new filesystem path. Metadata
-            %   validation finishes before any output file is created.
+            %   WRITE(OBJ,FILENAME) writes to a new filesystem path. Deferred
+            %   images are decoded, validated and released one at a time.
+            %   MaxPixels limits each decode. MaxBytes limits the sum of
+            %   deferred input payloads. MemoryWarningBytes is advisory.
+            %   The defaults are inherited from the file read.
+            %
+            %   WRITE(...,PassThrough=true) checks storage structure and
+            %   copies unchanged deferred payloads without checking entropy
+            %   or sample values. Loaded images still use ordinary encoding.
+            %   Use the default mode after changing pixel interpretation.
             %
             %   WRITE(...,Overwrite=true) permits replacing an existing file
             %   after complete output has been prepared in the same folder.
             %
             %   WRITE(...,SNIP_COMPLIANT=true) also enforces the supported
             %   spectral profile and matches FTITLE to the filename prefix.
+            %   This requires the default full validation mode.
             arguments
                 obj (1,1) nfx.File
                 filename {mustBeTextScalar, mustBeNonempty}
                 options.Overwrite (1,1) {mustBeA(options.Overwrite, 'logical')} = false
                 options.SNIP_COMPLIANT (1,1) {mustBeA(options.SNIP_COMPLIANT, 'logical')} = false
+                options.PassThrough (1,1) {mustBeA(options.PassThrough, 'logical')} = false
+                options.MaxPixels = obj.readMaxPixels
+                options.MaxBytes = obj.readMaxBytes
+                options.MemoryWarningBytes = obj.readMemoryWarningBytes
             end
-            deferred = false;
-            for k = 1:numel(obj.imageValues)
-                deferred = deferred || hasDeferredPixels(obj.imageValues(k));
+            if options.SNIP_COMPLIANT && options.PassThrough
+                error('nfx:PassThrough', 'SNIP validation requires a full pixel check.');
             end
-            if deferred
-                if coder.target('MATLAB')
-                    [obj, loaded, readStatus] = obj.readAll();
-                    if ~loaded
-                        error('nfx:ReadPixels', '%s: %s', readStatus.code, readStatus.message);
+            [layoutHeader, plan] = layout(obj);
+            automatic = false;
+            if coder.target('MATLAB')
+                [automatic, options.MemoryWarningBytes] = ...
+                    obj.planWrite(layoutHeader, plan.images, options);
+            else
+                for k = 1:numel(plan.images)
+                    if hasDeferredPixels(plan.images(k))
+                        error('nfx:DeferredPixels', 'Load pixels before writing from generated code.');
                     end
-                else
-                    error('nfx:DeferredPixels', 'Load pixels before writing from generated code.');
                 end
             end
-            requireValid(validate(obj, SNIP_COMPLIANT=options.SNIP_COMPLIANT));
+            % Explicit ABPP and all other metadata are known before opening
+            % the output. Automatic precision needs decoded image statistics.
+            if ~automatic
+                requireValid(validateCore(obj, options.SNIP_COMPLIANT, true, true));
+            end
             destination = char(filename);
             if options.SNIP_COMPLIANT
                 [~,prefix,extension] = fileparts(destination);
@@ -1025,13 +1055,7 @@ classdef File
             if ~isfolder(folder)
                 error('nfx:Destination', 'The destination folder does not exist.');
             end
-            [layoutHeader, plan] = layout(obj);
             fileHeader = bytes(layoutHeader);
-            imageHeaders = repmat(struct('data', zeros(1,0,'uint8')), 1, numel(plan.images));
-            for k = 1:numel(plan.images)
-                imageHeaders(k).data = subheader(plan.images(k), plan.imageAreas(k).data, plan.imageOverflow(k), ...
-                    plan.imageUserAreas(k).data, plan.imageUserOverflow(k));
-            end
             textHeaders = repmat(struct('data', zeros(1,0,'uint8')), 1, numel(obj.texts));
             for k = 1:numel(obj.texts)
                 textHeaders(k).data = subheader(obj.texts(k), plan.textAreas(k).data, plan.textOverflow(k));
@@ -1040,18 +1064,12 @@ classdef File
             for k = 1:numel(plan.des), desHeaders(k).data = bytes(plan.des(k).header); end
             temporary = [tempname(folder) '.nfx-part'];
             cleanup = onCleanup(@() discardTemporary(temporary));
-            writeTemporary(obj, temporary, layoutHeader.fl, fileHeader, plan, imageHeaders, textHeaders, desHeaders);
-            % Recheck immediately before publishing the completed output.
-            if isfolder(destination)
-                error('nfx:Destination', 'The destination became a directory.');
+            writeTemporary(obj, temporary, layoutHeader, fileHeader, plan, ...
+                textHeaders, desHeaders, options, automatic);
+            if coder.target('MATLAB')
+                obj.checkSources();
             end
-            if isfile(destination) && ~options.Overwrite
-                error('nfx:Exists', 'The destination appeared while writing.');
-            end
-            [ok, message] = movefile(temporary, destination);
-            if ~ok
-                error('nfx:PublishFailed', 'Could not replace the destination: %s', message);
-            end
+            publishTemporary(temporary, destination, options.Overwrite);
             clear cleanup
         end
     end
@@ -1100,6 +1118,13 @@ classdef File
             obj.contextInheritance = input.nodes; obj.contextDefinitions = input.catalog;
             obj.contextIsBound = true; obj.contextDirty = false; obj.contextPending = false;
         end
+        function checkSources(obj)
+            %checkSources - Confirm earlier inputs still match after writing
+            for k = 1:numel(obj.imageValues)
+                image = obj.imageValues(k);
+                if image.hasDeferredPixels(), image.checkSource(); end
+            end
+        end
     end
     methods (Access = ?nfx.internal.FileReader)
         function report = validateReadStructure(obj) %#codegen
@@ -1137,7 +1162,49 @@ classdef File
             end
             obj.imageValues = candidate;
         end
-        function report = validateCore(obj, snip, resolve) %#codegen
+        function [automatic, threshold] = planWrite(~, h, images, options)
+            %planWrite - Budget input separately from the edited output grid
+            if ~nfx.internal.validReadLimit(options.MaxPixels) || ...
+                    ~nfx.internal.validReadLimit(options.MaxBytes) || ...
+                    ~nfx.internal.validMemoryWarning(options.MemoryWarningBytes)
+                error('nfx:Invalid', ['Use positive integer MaxPixels and MaxBytes and a ' ...
+                    'nonnegative MemoryWarningBytes (Inf allowed).']);
+            end
+            threshold = options.MemoryWarningBytes;
+            automatic = false; total = 0; peak = 0;
+            retained = 2 * (h.fl - sum(h.li)) + nfx.internal.imageReadMemory(images, []);
+            for k = 1:numel(images)
+                image = images(k);
+                if ~image.hasDeferredPixels(), continue; end
+                retained = retained + image.indexBytes();
+                total = total + image.sourceBytes();
+                if total > options.MaxBytes
+                    error('nfx:ReadPixels', 'ResourceLimit: Deferred payloads exceed MaxBytes.');
+                end
+                if options.PassThrough
+                    image.verifyCopyLayout();
+                else
+                    automatic = automatic || image.header.automaticPrecision();
+                    [native, workspace, samples] = nfx.internal.imageReadMemory( ...
+                        image, 1, image.readDecoder(struct()));
+                    if samples > options.MaxPixels
+                        error('nfx:ReadPixels', 'ResourceLimit: Image %d exceeds MaxPixels.', k);
+                    end
+                    block = image.header.nppbh * image.header.nppbv * ceil(image.header.nbpp / 8);
+                    peak = max(peak, native + max(workspace, 2 * block));
+                end
+            end
+            if total > 0
+                if nfx.internal.warnMemory(retained + peak, threshold)
+                    threshold = Inf;
+                else
+                    threshold = threshold - retained;
+                end
+            end
+        end
+
+        function report = validateCore(obj, snip, resolve, writing) %#codegen
+            if nargin < 4, writing = false; end
             [h, plan] = layout(obj);
             report = newReport('NITF 2.1');
             report = mergeReport(report, unknownTREReport(obj.store.records), 'tre_records.');
@@ -1233,7 +1300,10 @@ classdef File
             report = mergeReport(report, securityFileReport( ...
                 obj.store.records, plan.images, obj.texts, h), '');
             if snip
-                report = addIssue(report, ~report.complete, 'IncompleteMetadata', ...
+                % Only a strict write can discharge deferred pixel checks
+                % during emission. Other warnings still preclude SNIP.
+                complete = report.complete || (writing && nfx.internal.metadataComplete(report));
+                report = addIssue(report, ~complete, 'IncompleteMetadata', ...
                     'tre_records', 'Unverified metadata prevents complete profile validation.', ...
                     'NFX supported SNIP scope');
                 report.scope = 'NITF 2.1 + SNIP 1.2 CN1 airborne nonrectified MSI';
@@ -1321,15 +1391,36 @@ classdef File
             h.fl = h.hl+sum(h.lish)+sum(h.li)+sum(h.ltsh)+sum(h.lt)+sum(h.ldsh)+sum(h.ld);
             h.clevel = complexity(h, plan.images, plan.positions);
         end
-        function writeTemporary(obj, filename, length, fileHeader, plan, imageHeaders, textHeaders, desHeaders) %#codegen
+        function writeTemporary(obj, filename, h, fileHeader, plan, ...
+                textHeaders, desHeaders, options, automatic) %#codegen
             %writeTemporary - Close output before publication, including on errors
             output = nfx.internal.OutputFile(filename);
             cleanup = onCleanup(@() delete(output));
             fid = output.id;
             count = writeBytes(fid, fileHeader);
             for k = 1:numel(plan.images)
-                count = count + writeBytes(fid, imageHeaders(k).data);
-                count = count + writePixels(plan.images(k), fid);
+                image = plan.images(k);
+                deferred = hasDeferredPixels(image);
+                if coder.target('MATLAB') && deferred && ~options.PassThrough
+                    [used, abpp] = image.writeDeferred(fid, plan, k, options);
+                    if automatic, obj.imageValues(k).header.abpp = abpp; end
+                else
+                    raw = image.subheader(plan.imageAreas(k).data, plan.imageOverflow(k), ...
+                        plan.imageUserAreas(k).data, plan.imageUserOverflow(k));
+                    used = writeBytes(fid, raw);
+                    if coder.target('MATLAB') && deferred
+                        used = used + image.copyPixels(fid, options.MemoryWarningBytes);
+                    else
+                        used = used + writePixels(image, fid);
+                    end
+                end
+                if used ~= h.lish(k) + h.li(k)
+                    error('nfx:WriteFailed', 'Image %d length disagrees with the output plan.', k);
+                end
+                count = count + used;
+            end
+            if coder.target('MATLAB') && automatic
+                requireValid(validateCore(obj, options.SNIP_COMPLIANT, true, true));
             end
             for k = 1:numel(obj.texts)
                 count = count + writeBytes(fid, textHeaders(k).data);
@@ -1339,7 +1430,7 @@ classdef File
                 count = count + writeBytes(fid, desHeaders(k).data);
                 count = count + writeBytes(fid, plan.des(k).data);
             end
-            if count ~= length || ftell(fid) ~= length
+            if count ~= h.fl || ftell(fid) ~= h.fl
                 error('nfx:WriteFailed', 'Output length does not match the calculated file length.');
             end
             closeStatus = close(output);

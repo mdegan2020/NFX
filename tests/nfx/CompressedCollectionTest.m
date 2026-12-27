@@ -5,6 +5,29 @@ classdef (TestTags = {'OpenJPEG'}) CompressedCollectionTest < NfxTest
         representation = {'MONO', 'RGB', 'MULTI'}
     end
     methods (Test)
+        function deferredCompressedSequence(t, profile)
+            source = fixtureCompressedCollection(getenv('NFX_OPENJPEG'), ...
+                profile, 'uint16', 'MONO');
+            paths = source.write(t.folder);
+            [c, ok, s] = nfx.MIECollection.read(paths{end}, readAll=false, ...
+                MaxPixels=1, JPEG2000Backend='matlab');
+            t.assertTrue(ok, s.message);
+            t.verifyFalse(s.pixels_complete);
+            [first, ok, s] = c.readBlock(1, MaxPixels=flintmax);
+            t.assertTrue(ok, s.message);
+            t.verifyEqual(first.blocks(1).image.compression.profile, profile);
+            t.verifyEqual(first.blocks(1).image.data, source.blocks(1).image.data);
+            t.verifyFalse(c.blocks(1).image.pixelsLoaded);
+            dest = fullfile(t.folder, 'copy'); mkdir(dest);
+            for pass = [true false]
+                output = first.write(dest, PassThrough=pass, ...
+                    MaxPixels=flintmax, Overwrite=true);
+                for k = 1:numel(paths)
+                    t.verifyEqual(readBytes(output{k}), readBytes(paths{k}));
+                end
+            end
+        end
+
         function paddedFormalProfileHasTheSameMeaning(t)
             source = fixtureCompressedCollection(getenv('NFX_OPENJPEG'), ...
                 'NPJE', 'uint8', 'MONO');

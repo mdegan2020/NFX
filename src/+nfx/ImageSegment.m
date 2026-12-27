@@ -1705,15 +1705,15 @@ classdef ImageSegment
                 numel(h.comrat);
         end
         function value = get.li(obj) %#codegen
-            %get.li - Derive padded image byte length
-            if ~isempty(obj.source.path)
+            %get.li - Derive output length, including an edited NC grid
+            if ~isempty(obj.source.path) && ~strcmp(obj.source.entry.layout.ic, 'NC')
                 value = obj.source.entry.location.dataLength; return
             end
             h = obj.header;
             if ~isempty(obj.compressed), value = numel(obj.compressed.codestream); return; end
             if ~isempty(obj.lossless), value = numel(obj.lossless.codestream); return; end
             value = h.nbpr * h.nbpc * h.nppbh * h.nppbv * ...
-                size(obj.pixels, 3) * obj.number_frames * (h.nbpp / 8);
+                obj.number_bands * obj.number_frames * (h.nbpp / 8);
         end
         function value = get.number_frames(obj) %#codegen
             %get.number_frames - Derive the stored frame count
@@ -1859,6 +1859,8 @@ classdef ImageSegment
             %   PIXELS = READREGION(OBJ,Rows=[R1 R2],Columns=[C1 C2]) reads
             %   all bands and frames within inclusive, one-based source
             %   coordinates. Omitted ranges cover the whole dimension.
+            %   Frame=K selects one one-based frame. For NC motion blocks
+            %   only that frame's band planes are read in each touched block.
             %
             %   PIXELS = READREGION(OBJ,Reduction=L) decodes JPEG2000 at
             %   resolution 1/2^L. L defaults to zero. At levels 1 to 5,
@@ -1874,6 +1876,7 @@ classdef ImageSegment
                 obj (1,1) nfx.ImageSegment
                 options.Rows
                 options.Columns
+                options.Frame
                 options.Reduction = 0
                 options.MaxPixels = obj.source.maxPixels
                 options.MaxBytes = obj.source.maxBytes
@@ -2058,7 +2061,82 @@ classdef ImageSegment
         end
     end
 
+    methods (Hidden)
+        function count = sourceBytes(obj)
+            %sourceBytes - Input bytes can differ from LI after NC reblocking
+            count = obj.source.entry.location.dataLength;
+        end
+        function same = sameStorage(obj, other)
+            %sameStorage - Compare imported pixels or deferred identities
+            a = obj.source; b = other.source;
+            if isempty(a.path) || isempty(b.path)
+                same = isempty(a.path) && isempty(b.path) && isequal(obj.pixels, other.pixels);
+            else
+                same = strcmp(a.path, b.path) && a.length == b.length && ...
+                    a.modified == b.modified && a.index == b.index && ...
+                    isequal(a.entry.location, b.entry.location) && ...
+                    isequal(a.imageHeader, b.imageHeader) && isequal(a.fileHeader, b.fileHeader);
+            end
+        end
+    end
+    methods (Access = ?nfx.MotionBlock)
+        function obj = separateTiming(obj) %#codegen
+            %separateTiming - The parent MotionBlock supplies MTIMSA
+            if ~isempty(obj.source.path), obj.source.separateTiming = true; end
+        end
+    end
     methods (Access = ?nfx.File)
+        function obj = readLimits(obj, maxPixels, maxBytes, threshold)
+            if ~isempty(obj.source.path)
+                obj.source.maxPixels = maxPixels;
+                obj.source.maxBytes = maxBytes;
+                obj.source.memoryWarningBytes = threshold;
+            end
+        end
+        function verifyCopyLayout(obj)
+            %verifyCopyLayout - Only metadata unrelated to storage may change
+            entry = obj.source.entry;
+            h = obj.header;
+            original = deriveDeferred(entry.header, entry.layout, obj.source.frames);
+            if h.automaticPrecision() || layoutChanged(h, nfx.internal.jpegLayout(entry)) || ...
+                    ~strcmp(h.icat, original.icat) || ...
+                    ~isequaln(h.isubcat, original.isubcat) || ...
+                    ~isequal(h.isubcat_text, original.isubcat_text) || ...
+                    obj.li ~= entry.location.dataLength
+                error('nfx:PassThrough', ['Deferred pixel layout, precision or band metadata ' ...
+                    'changed. Use the default validated write.']);
+            end
+        end
+
+        function checkSource(obj)
+            %checkSource - Recheck each original identity before publication
+            [~, ok, status] = nfx.internal.loadImageSource(obj.source, ...
+                0, @(~) deal([], nfx.internal.readStatus()));
+            if ~ok, error('nfx:ReadPixels', '%s: %s', status.code, status.message); end
+        end
+
+        function count = copyPixels(obj, fid, threshold)
+            %copyPixels - Transfer only after binding to the original headers
+            s = obj.source;
+            [count, ok, status] = nfx.internal.loadImageSource(s, obj.li, ...
+                @(input) copyImageSource(input, s, fid, threshold));
+            if ~ok, error('nfx:ReadPixels', '%s: %s', status.code, status.message); end
+        end
+
+        function [count, abpp] = writeDeferred(obj, fid, plan, k, options)
+            %writeDeferred - Release this segment before decoding the next
+            [image, ok, status] = obj.read(MaxPixels=options.MaxPixels, ...
+                MaxBytes=options.MaxBytes, MemoryWarningBytes=Inf);
+            if ~ok
+                error('nfx:ReadPixels', 'Image %d, %s: %s', k, status.code, status.message);
+            end
+            raw = image.subheader(plan.imageAreas(k).data, plan.imageOverflow(k), ...
+                plan.imageUserAreas(k).data, plan.imageUserOverflow(k));
+            abpp = image.header.abpp;
+            count = writeBytes(fid, raw);
+            count = count + image.writePixels(fid);
+        end
+
         function [images, ok, status] = readWavelets(images, options, threads)
             %readWavelets - Inspect each deferred member before one native call
             % The caller commits these values only if the entire read succeeds.
@@ -2171,8 +2249,9 @@ classdef ImageSegment
             %restoreTRELayout - Reuse placement only for unchanged snapshots
             obj.store = obj.store.restoreLayout(hint);
         end
-        function report = validateStructure(obj) %#codegen
+        function report = validateStructure(obj, separateTiming) %#codegen
             %validateStructure - Check storage before resolving metadata contexts
+            if nargin < 2, separateTiming = false; end
             report = newReport('NITF 2.1 image segment');
             report = mergeReport(report, unknownTREReport(obj.store.records), 'tre_records.');
             report = mergeReport(report, validate(obj.header), 'header.');
@@ -2203,7 +2282,8 @@ classdef ImageSegment
                 'data', 'Attach a nonempty pixel array.', reference);
             report = addIssue(report, sum(strcmp({obj.store.records.tag}, 'RPC00B')) > 1, ...
                 'DuplicateRPC', 'tre_ids', 'Remove duplicate RPC00B attachments before writing.', reference);
-            report = mergeReport(report,motionImageReport(obj.store.records,obj.header,obj.number_frames),'motion.');
+            report = mergeReport(report, motionImageReport(obj.store.records, ...
+                obj.header, obj.number_frames, separateTiming), 'motion.');
             report = addIssue(report, obj.li > 9999999998 || obj.lish > 999998, ...
                 'Length', 'li/lish', 'Image data or subheader exceeds its NITF length field.', reference);
         end
@@ -2263,13 +2343,22 @@ classdef ImageSegment
                 ok = false; status.code = 'MalformedFile';
                 status.message = originalReport.issues(1).message; return
             end
+            % An edited category must not hide illegal codes in the source.
+            if strcmp(originalHeader.icat, 'CLOUD') && ...
+                    ~validCloudSamples(decodedPixels, originalHeader.isubcat_text)
+                ok = false; status.code = 'MalformedFile';
+                status.message = 'Invalid cloud values in the source image.'; return
+            end
             candidate = obj;
             candidate.pixels = decodedPixels; candidate.stats = decodedStats;
             candidate.compressed = snapshot;
             candidate.lossless = jpeg;
             candidate.source = nfx.internal.emptyImageSource();
             candidate.store = candidate.store.withoutJPEG2000();
-            report = candidate.validateStructure();
+            % Only the act of reading a motion block may use external
+            % timing. Standalone validation and writing still require MTIMSA.
+            separate = isfield(source, 'separateTiming') && source.separateTiming;
+            report = candidate.validateStructure(separate);
             report = mergeReport(report, ...
                 cloudPixelReport(candidate.store.records, candidate), '');
             report = mergeReport(report, ...

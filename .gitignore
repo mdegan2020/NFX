@@ -24,6 +24,7 @@ IMPLEMENTATION_PLAN.md
 *.[Nn][Tt][Ff]
 *.[Nn][Ii][Tt][Ff]
 *.nfx-part
+*.nfx-stage
 
 # MATLAB generated files and local editor state
 /build/

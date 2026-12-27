@@ -17,6 +17,13 @@ classdef ReaderAcceptanceTest < NfxTest
             output = fullfile(t.folder, 'copy'); mkdir(output);
             copy.write(fullfile(output, name), SNIP_COMPLIANT=true);
             t.verifyEqual(readBytes(fullfile(output, name)), readBytes(path));
+            deferred = nfx.File.read(path);
+            t.verifyFalse(deferred.validate(SNIP_COMPLIANT=true).valid);
+            deferred.write(fullfile(output, name), SNIP_COMPLIANT=true, Overwrite=true);
+            t.verifyEqual(readBytes(fullfile(output, name)), readBytes(path));
+            t.verifyFalse(deferred.images.pixelsLoaded);
+            t.verifyError(@() deferred.write(path, SNIP_COMPLIANT=true, ...
+                PassThrough=true, Overwrite=true), 'nfx:PassThrough');
             t.verifyEqual(nitfread(path), copy.images.data);
         end
 

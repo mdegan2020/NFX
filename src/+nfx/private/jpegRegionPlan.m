@@ -1,8 +1,11 @@
 function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
-        get, entry, info, budget, threshold, workspace, select)
+        get, entry, info, budget, threshold, workspace, select, verify)
     %jpegRegionPlan - Locate sequential frames or check a direct M5 mask
     % An empty selection builds a reusable directory for the entire image.
     % Ordinary sequential reads retain just the requested frames instead.
+    % A structural copy scans every stored frame, including BMR-addressed
+    % frames, without retaining a second table of offsets or frame bytes.
+    if nargin < 8, verify = false; end
     directory = nfx.internal.emptyImageDirectory();
     slice = [];
     status = nfx.internal.readStatus(); status.offset = 0;
@@ -35,8 +38,8 @@ function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
                 checkBudget(n + 40 * lastFrame, budget);
             end
         end
-        tables = workspace + 2 * n + (18 * masked + 52 * direct + ...
-            16 * (prepare && ~direct)) * count;
+        tables = workspace + 2 * n + (18 * masked + 52 * (direct && ~verify) + ...
+            16 * (prepare && ~direct && ~verify)) * count;
         if nfx.internal.warnMemory(tables, threshold), threshold = Inf; end
         if masked
             mask = nfx.internal.readImageMask([directory.prefix get(10, n - 10)], info, total);
@@ -48,7 +51,7 @@ function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
             (masked || info.rows * info.columns * info.bands <= 8 * total), ...
             'JPEG data cannot cover the declared blocks.');
         if ~prepare, selected = select.blocks(); end
-        if direct
+        if direct && ~verify
             indices = find(~mask.omitted);
             edges = [mask.bmr(indices) total - start];
             require(edges(1) == 0 && all(diff(edges) >= 40) && ...
@@ -72,10 +75,10 @@ function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
             'low', max(40, min(chunk / 2, ceil(1.25 * (total - start) / count))), ...
             'threshold', threshold, 'tables', tables);
         window = zeros(1, 0, 'uint8');
-        if prepare
+        if prepare && ~verify
             directory.offsets = zeros(1, count);
             directory.lengths = zeros(1, count);
-        else
+        elseif ~prepare
             parts = cell(1, numel(selected));
             blocks = zeros(4, numel(selected));
             offsets = zeros(1, numel(selected));
@@ -83,6 +86,11 @@ function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
         at = 1; pos = numel(directory.prefix); offset = start; j = 1;
         for k = 1:lastFrame
             status.offset = offset;
+            if direct
+                if mask.omitted(k), continue; end
+                require(mask.bmr(k) == offset - start, ...
+                    'Block mask offset disagrees with JPEG block position.');
+            end
             if masked && mask.hasPad(k)
                 require(mask.tmr(k) == offset - start, ...
                     'Pad mask offset disagrees with JPEG block position.');
@@ -90,10 +98,10 @@ function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
             [scan, stop, window, at, scanLimit] = nextFrame(get, window, at, ...
                 offset, pos, scanLimit, info, k, offset == start);
             used = stop - at + 1;
-            if prepare
+            if prepare && ~verify
                 directory.offsets(k) = offset;
                 directory.lengths(k) = used;
-            elseif k == selected(j)
+            elseif ~prepare && k == selected(j)
                 offsets(j) = offset;
                 blocks(:, j) = [pos; used; scan.rows; scan.columns];
                 if nfx.internal.warnMemory(tables + pos + used + numel(window), scanLimit.threshold)
@@ -118,7 +126,7 @@ function [directory, slice, status, selected, threshold] = jpegRegionPlan( ...
                 'offsets', offsets, 'blocks', blocks);
         end
     catch ex
-        if any(strcmp(ex.identifier, {'nfx:ReadSeek', 'nfx:ReadShort', 'nfx:MemoryUsage'}))
+        if any(strcmp(ex.identifier, {'nfx:ReadSeek', 'nfx:ReadShort', 'nfx:MemoryUsage', 'nfx:WriteFailed'}))
             rethrow(ex)
         elseif strcmp(ex.identifier, 'nfx:RegionBudget')
             status.code = 'ResourceLimit'; status.message = ex.message;

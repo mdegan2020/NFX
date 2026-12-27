@@ -66,7 +66,9 @@ function [bytes, ok, status] = loadImageSource(source, maxBytes, select)
         clear cleanup
     catch exception
         bytes = zeros(1, 0, 'uint8');
-        if strcmp(exception.identifier, 'nfx:MemoryUsage'), rethrow(exception); end
+        if any(strcmp(exception.identifier, {'nfx:MemoryUsage', 'nfx:WriteFailed'}))
+            rethrow(exception)
+        end
         status.code = 'IOError';
         if nfx.internal.isAllocationFailure(exception)
             status.code = 'ResourceLimit';

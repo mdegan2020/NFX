@@ -1,4 +1,4 @@
-function [directory, threshold] = waveletDirectory(getBytes, spec, maxBytes)
+function [directory, threshold, info] = waveletDirectory(getBytes, spec, maxBytes)
     %waveletDirectory - Check the main header and record physical tile-parts
     % Leave TLM markers out of the retained prefix. Each requested region
     % substitutes its own local tile numbering and part lengths.

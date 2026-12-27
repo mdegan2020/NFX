@@ -11,10 +11,11 @@ classdef (Hidden) CollectionReader
             status = nfx.internal.readStatus(); status.scope = 'collection';
             if ~validLimit(maxBytes) || ~validLimit(maxPixels) || ~validLimit(maxFiles) || ...
                     ~nfx.internal.validMemoryWarning(memoryWarningBytes) || ...
-                    ~validDecoder
+                    ~islogical(options.readAll) || ~isscalar(options.readAll) || ~validDecoder
                 status.code = 'InvalidInput';
                 status.message = ['Collection limits must be positive finite double integers; ' ...
-                    'MemoryWarningBytes must be nonnegative (Inf allowed). Check decoder options.'];
+                    'MemoryWarningBytes must be nonnegative (Inf allowed). ' ...
+                    'Use a logical readAll and check decoder options.'];
                 return
             end
             manifestInput = isText(source);
@@ -62,7 +63,7 @@ classdef (Hidden) CollectionReader
                 if isempty(info)
                     status = problem('MissingFile', 'A required collection file is absent.', filename); return
                 end
-                if info.bytes > maxBytes - bytes
+                if bytes >= maxBytes || (options.readAll && info.bytes > maxBytes - bytes)
                     status = problem('ResourceLimit', ...
                         'Aggregate collection file bytes exceed MaxBytes.', filename); return
                 end
@@ -72,25 +73,32 @@ classdef (Hidden) CollectionReader
                     JPEG2000Backend=decoder.jpeg2000Backend, ...
                     JPEG2000Threads=decoder.jpeg2000Threads);
                 if ~loaded, status = child; return, end
-                fileBytes = file.header.fl;
+                images = file.images;
+                metadata = file.header.fl - sum([images.li]);
+                fileBytes = metadata; selection = [];
+                if options.readAll
+                    fileBytes = file.header.fl; selection = 1:numel(images);
+                end
                 if fileBytes > maxBytes - bytes
                     status = problem('ResourceLimit', ...
                         'Aggregate collection file bytes exceed MaxBytes.', filename); return
                 end
-                images = file.images;
                 [native, workspace, count] = nfx.internal.imageReadMemory( ...
-                    images, 1:numel(images), decoder);
+                    images, selection, decoder);
                 if count > maxPixels - samples
                     status = problem('ResourceLimit', ...
                         'Aggregate decoded image samples exceed MaxPixels.', filename); return
                 end
-                metadata = fileBytes - sum([images.li]);
                 retained = retained + native + 2 * metadata;
                 if ~warned
                     warned = nfx.internal.warnMemory(retained + workspace, memoryWarningBytes);
                 end
-                [file, loaded, child] = file.readAll(MemoryWarningBytes=Inf);
-                if ~loaded, status = child; status.path = filename; return, end
+                if options.readAll
+                    [file, loaded, child] = file.readAll(MemoryWarningBytes=Inf);
+                    if ~loaded, status = child; status.path = filename; return, end
+                else
+                    file = file.collectionLimits(options);
+                end
                 bytes = bytes + fileBytes; samples = samples + count;
                 current = item; current.filename = name; current.file = file;
                 files(end + 1) = current; names{end + 1} = name; %#ok<AGROW>
@@ -207,7 +215,8 @@ classdef (Hidden) CollectionReader
                 collection = nfx.MIECollection(); return
             end
             ok = true; status = nfx.internal.readStatus(); status.scope = 'collection';
-            status.metadata_complete = report.complete;
+            status.metadata_complete = nfx.internal.metadataComplete(report);
+            status.pixels_complete = collection.pixelsLoaded;
         end
 
         function template = template(file)
@@ -219,6 +228,7 @@ classdef (Hidden) CollectionReader
             for k = 1:numel(des), keepDES(k) = ~strcmp(des(k).header.desid, 'TRE_OVERFLOW'); end
             template = nfx.File.restoreRead(file.header, nfx.ImageSegment.empty(1, 0), ...
                 texts(keep), des(keepDES), records);
+            template = file.copyLimits(template);
         end
     end
 end
@@ -342,7 +352,7 @@ function [valid, detail] = sameFiles(first, second)
         for j = 1:numel(a.images)
             x = a.images(j); y = b.images(j);
             detail = sprintf('file %d image %d data/header/records', k, j);
-            if ~isequal(x.data, y.data) || ~isequal(x.header.bytes(), y.header.bytes()) || ...
+            if ~x.sameStorage(y) || ~isequal(x.header.bytes(), y.header.bytes()) || ...
                     ~sameRecords(x.tre_records, y.tre_records)
                 valid = false; return
             end

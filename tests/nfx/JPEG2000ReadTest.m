@@ -21,6 +21,36 @@ classdef (TestTags = {'OpenJPEG'}) JPEG2000ReadTest < NfxTest
         end
     end
     methods (Test)
+        function structuralTransferChecksEveryTilePart(t, profile)
+            data = reshape(uint16(mod(0:37 * 1057 - 1, 4096)), 37, 1057);
+            source = compressedFile(data, t.encoder, profile);
+            path = fullfile(t.folder, 'tiles.ntf');
+            out = fullfile(t.folder, 'output.ntf');
+            source.write(path);
+            bytes = readBytes(path);
+            [f, ok, s] = nfx.File.read(path, IndexImages=true, MaxPixels=1);
+            t.assertTrue(ok, s.message);
+            t.verifyError(@() f.write(out), 'nfx:ReadPixels');
+            f.write(out, PassThrough=true);
+            t.verifyEqual(readBytes(out), bytes);
+            t.verifyFalse(f.images.pixelsLoaded);
+            t.verifyTrue(f.images.isIndexed);
+            info = source.images.compression.info;
+            base = numel(bytes) - source.images.li;
+            last = base + info.parts(end).first;
+            for pos = [last + 5, last + 9, last + 10, last + 16, ...
+                    base + info.parts(end).data_first - 1, numel(bytes)]
+                damaged = bytes; damaged(pos) = bitxor(damaged(pos), 1);
+                putBytes(path, damaged);
+                [f, ok, s] = nfx.File.read(path);
+                t.assertTrue(ok, s.message);
+                t.verifyError(@() f.write(out, PassThrough=true, ...
+                    Overwrite=true), 'nfx:ReadPixels');
+                t.verifyEqual(readBytes(out), bytes);
+                t.verifyEmpty(dir(fullfile(t.folder, '*.nfx-part')));
+            end
+        end
+
         function availableDecoderMatchesRequest(t)
             expected = 'matlab';
             if nfx.internal.hasNativeReader()

@@ -402,6 +402,11 @@ classdef ImageHeader
         end
     end
     methods (Access = {?nfx.File, ?nfx.ImageSegment})
+        function value = automaticPrecision(obj)
+            %automaticPrecision - True when samples can change the output ABPP
+            value = isnan(obj.significantBits) && ~strcmp(obj.ic, 'C8');
+        end
+
         function value = explicitLevel(obj) %#codegen
             %explicitLevel - Return the caller's display-level choice
             value = obj.displayLevel;

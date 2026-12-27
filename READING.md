@@ -54,9 +54,10 @@ assert(~image.pixelsLoaded);
 
 `Rows` and `Columns` each take an inclusive, one-based `[first last]`
 range in **full-resolution source coordinates**. Omit either range to
-include that entire dimension. The result contains every band and frame
-in the native sample class. The default `Reduction=0` gives exactly the
-same values as indexing the full pixel array.
+include that entire dimension. The result contains every band and defaults
+to all frames in the native sample class. `Frame=k` selects one one-based
+frame. The default `Reduction=0` gives exactly the same values as indexing
+the full pixel array.
 
 NPJE and EPJE also support `Reduction` from 1 through 5. NFX decodes a
 JPEG2000 wavelet resolution level. Combine ranges with a reduction to
@@ -76,7 +77,7 @@ return `UnsupportedFeature`.
 
 | Storage | Work on a deferred region |
 | --- | --- |
-| NC | Seek to intersecting storage blocks and copy significant samples. |
+| NC | Seek to intersecting storage blocks. With `Frame=k`, read only that frame's band planes in each block. |
 | C5, M5 with only a pad mask | Scan frame boundaries from the beginning through the last touched block. Only touched blocks undergo pixel decoding. Later rows can take longer. |
 | M5 with a block mask | Check the mask directory and the first stored frame's APP6, then fetch intersecting stored blocks by offset. Omitted pixels use the usual fill rules. |
 | C8 | Check the main header and tile-part directory. For a crop, fetch all parts of intersecting tiles. A whole-image overview still reads the complete encoded stream. |
@@ -90,7 +91,7 @@ or OpenJPEG MEX files to enable their region operations.
 
 This host method accepts the [decoder options](#decoder-selection) and
 inherits limits from the deferred image. `MaxPixels` counts **returned**
-samples across all bands and frames at the requested level. `MaxBytes`
+samples across all bands and selected frames at the requested level. `MaxBytes`
 limits image payload bytes read, including needed markers, tables, any
 sequential scan and complete selected blocks or tile-parts. Source header
 identity checks are separate. An already loaded image needs no payload
@@ -184,11 +185,7 @@ ordinary uncompressed storage.
 success does not establish pixel precision, padding, cloud-value or compressed
 codestream validity. Validation reports `PixelsDeferred` warnings and
 `complete=false` until pixels are loaded; `metadata_complete` still describes
-the supported metadata. `write` temporarily loads remaining images, then
-validates the complete file before creating output. This uses the retained
-read budgets and does not populate the caller's original object. To preserve
-low memory use, inspect metadata or load individual segments; writing still
-requires all image pixels in memory.
+the supported metadata. Writing leaves the caller's original value unchanged.
 
 Automatic `.data` loading uses the existing dependent-property getter, with
 host I/O excluded by `coder.target('MATLAB')`. Generated code can use already
@@ -208,6 +205,50 @@ calling `file.write('copy.ntf')` preserves the attached segments. To update an
 image snapshot, use `file = file.replaceImage(index, image)`; other images,
 text, support data and file-level TREs retain their places. Existing
 destinations require `Overwrite=true`. Validation runs again before writing.
+
+### Write deferred imagery
+
+```matlab
+[file, ok, status] = nfx.File.read('source.ntf');
+assert(ok, status.message);
+file.header.ftitle = 'Reviewed collection';
+file.write('validated.ntf');
+file.write('structural-copy.ntf', PassThrough=true);
+```
+
+**Default validation** decodes each remaining image, checks the original and
+edited headers against the samples and writes that image before releasing it.
+The peak includes any already loaded arrays, metadata, directories, one
+additional image and codec workspace. This works with MATLAB-only decoding.
+It preserves unchanged compressed snapshots. Editing an NC grid recalculates
+the padded output length. Clearing `abpp` with `NaN` derives precision from
+the loaded samples. In that case final cross-image checks run after the
+image bytes have been prepared, before publication.
+
+**Structural copy** is an explicit choice for trusted pixel payloads.
+`PassThrough=true` streams deferred bytes unchanged. It checks NC edge
+padding, predictive JPEG masks and frame boundaries, or JPEG 2000 profile,
+layer metadata, tile order, packet lengths and terminal markers. It uses
+fresh structural checks even for indexed inputs. It skips entropy decoding,
+sample precision and cloud-value checks. Corrupt sample data can therefore
+survive a copy. The operation does not clear `PixelsDeferred` or imply full
+validation. SNIP enforcement requires the default write. Changes to block
+geometry, precision, justification, image category or band interpretation
+require a full write. Already loaded or replaced images use their current
+pixels or immutable compressed snapshots in either mode.
+
+Both modes inherit the file's read limits. Override them for one write with
+`MaxBytes`, `MaxPixels` and `MemoryWarningBytes`. The byte limit counts the
+sum of deferred input payloads in this file, even when reblocking changes
+the output length. The sample limit applies to a single deferred decode.
+A structural copy consumes no sample budget. Neither mode fills the caller's
+image arrays. For large individual blocks, use a frame or region read for
+inspection before deciding whether to request full validation.
+
+NFX closes the same-folder temporary file and rechecks deferred input
+identities before publication. Failed preparation leaves an existing
+destination intact. After replacing a source with `Overwrite=true`, read it
+again to obtain current offsets. Coordinate concurrent access externally.
 
 ## Supported content
 
@@ -511,6 +552,38 @@ metadata and model relationships, then checks the reconstructed plan.
 Edit the collection and replan to refresh inherited metadata. Changing a
 bound `File` directly invalidates its captured collection context.
 
+### Process one block or frame at a time
+
+The collection reader keeps its original eager default. With
+`readAll=false`, it checks the manifest, member metadata, timing and
+inherited context without reading imagery. This includes quick looks.
+
+```matlab
+[c, ok, status] = nfx.MIECollection.read('capture.c0i0.ntf', readAll=false);
+assert(ok, status.message);
+for k = find([c.blocks.available])
+    image = c.blocks(k).image;
+    for j = 1:image.number_frames
+        [pixels, ok, status] = image.readRegion(Frame=j);
+        assert(ok, status.message);
+        % Process pixels here. The next read replaces this temporary array.
+    end
+end
+```
+
+For repeated access to a block, use `[c, ok, status] = c.readBlock(k)`.
+The returned collection retains the selected image and its compression
+snapshot when present. Check `c.pixelsLoaded` for the entire collection.
+The block owns its timing separately. Use `c.plan()` for standalone member
+files with their derived MTIMSA records and bound context.
+
+`c.write(folder)` uses one deferred decode at a time. The file write options
+also apply to `c.write(folder, PassThrough=true)`, with `MaxBytes` per
+member and `MaxPixels` per decode. When any images are deferred, NFX stages
+all members before replacing any of them. Allow space for a complete new
+collection in the destination folder. Publication remains per file, with
+the manifest last. A failure during publication reports completed paths.
+
 ### Inspecting one collection member
 
 `File.read` can inspect each individual collection file without its peers.
@@ -539,12 +612,11 @@ band and frame. An image read counts only that segment. A
 and samples returned for that request. Initial budgets carry forward and
 method options override them for that operation.
 
-`MIECollection.read` reads eagerly through the same segment reader, without
-buffering entire source files. Its `MaxBytes`, `MaxPixels` and `MaxFiles`
-defaults are all `flintmax`. Explicit limits apply across all members:
-`MaxBytes` counts complete source-file lengths, and `MaxPixels` counts native
-samples across bands and frames. Use `File.read` to inspect a single member
-without loading pixels.
+`MIECollection.read` defaults `MaxBytes`, `MaxPixels` and `MaxFiles` to
+`flintmax`. Explicit limits apply across all members. The eager default
+counts entire file lengths and all native samples. With `readAll=false`,
+only metadata and file counts are charged. Later block and frame reads
+inherit the original limits and charge each request separately.
 
 All host read methods accept `MemoryWarningBytes`, defaulting to `4*2^30`
 bytes (4 GiB). Above that estimate, warning `nfx:MemoryUsage` is issued and

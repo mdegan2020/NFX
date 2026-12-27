@@ -4,7 +4,8 @@ function [file,report] = addQuicklooks(file,collection,definitions,blockCamera,r
     for k = 1:numel(ids), ids{k} = char(definitions.cameras(k).definition.camera_id); end
     for k = 1:numel(collection.quicklooks)
         image = collection.quicklooks(k); records = image.tre_records; index = find(strcmp({records.tag},'MTIMSA'));
-        ready = isscalar(index) && image.number_frames == 1 && ~isempty(image.data);
+        ready = isscalar(index) && image.number_frames == 1 && ...
+            image.header.nrows > 0 && image.header.ncols > 0;
         report = mieIssue(report,~ready,'QuicklookTiming','quicklooks','Each quick look requires one stored frame and one MTIMSA.');
         report = mieIssue(report,image.header.nicom == 0 || isempty(strtrim(reshape(image.header.icom,1,[]))), ...
             'QuicklookComments','quicklooks.header.icom','Describe why and how the supplied quick look was selected.');

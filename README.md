@@ -86,6 +86,10 @@ in a new file value. `image = image.read()` loads one image. Accessing `.data`
 loads a temporary copy; `pixelsLoaded` reports whether pixels are retained.
 See the [deferred reading guide](READING.md#read-pixels-when-needed) for source
 lifetime, resource budgets, writing and the MATLAB-only lazy getter.
+Ordinary [writes](READING.md#write-deferred-imagery) validate one deferred
+image at a time. For metadata edits, `file.write(out, PassThrough=true)`
+checks storage structure and copies unchanged deferred payloads without
+decoding or verifying pixel values. Full checks remain the default.
 
 Use [`readRegion`](READING.md#read-a-region-or-overview) to extract a chip
 without retaining a full image. For example, these calls read a 1,000 by
@@ -98,6 +102,10 @@ overview = file.images(1).readRegion(Reduction=3);
 
 `nfx.MIECollection.read(manifest)` restores a complete collection. Pass an
 explicit cell or string vector of paths for a manifest-free collection.
+Use [`readAll=false`](READING.md#process-one-block-or-frame-at-a-time) to
+bind all member metadata while deferring imagery. Use `c = c.readBlock(k)`
+to retain one block, or `c.blocks(k).image.readRegion(Frame=j)` to read
+one frame temporarily.
 `File.read` can inspect each member individually; `context_complete=false`
 marks collection metadata that still needs binding before effective metadata,
 full validation, or writing. Complete collection reads resolve those links.

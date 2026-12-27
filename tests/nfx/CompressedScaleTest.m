@@ -27,6 +27,21 @@ classdef (TestTags = {'OpenJPEG', 'LargeData'}) CompressedScaleTest < NfxTest
                 t.verifyEqual(copy.blocks(k).image.compression.codestream, ...
                     source.blocks(k).image.compression.codestream);
             end
+            clear copy source planned
+            [deferred, ok, status] = nfx.MIECollection.read(paths{end}, ...
+                readAll=false, MaxPixels=75000000);
+            t.assertTrue(ok, status.message);
+            t.verifyFalse(status.pixels_complete);
+            [last, ok, status] = deferred.readBlock(20);
+            t.assertTrue(ok, status.message);
+            t.verifyEqual(last.blocks(20).image.data(1, 1), uint16(20));
+            images = [last.blocks.image];
+            t.verifyEqual(find([images.pixelsLoaded]), 20);
+            dest = fullfile(t.folder, 'copy'); mkdir(dest);
+            outputs = last.write(dest, PassThrough=true);
+            for k = 1:numel(paths)
+                t.verifyEqual(readerDigest(paths{k}), readerDigest(outputs{k}));
+            end
         end
     end
 end

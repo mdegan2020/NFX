@@ -34,6 +34,20 @@ classdef ImageRegionTest < NfxTest
             t.verifyEqual(image.readRegion(), data);
             sampleCount = prod(shape(3:4));
             bytes = 3 * 4 * sampleCount * (1 + isa(data, 'uint16'));
+            one = bytes / shape(4);
+            for k = 1:shape(4)
+                args = {'Frame', uint32(k), 'Rows', [6 7], 'Columns', [8 9]};
+                expected = data(6:7, 8:9, :, k);
+                [v, ok, s] = indexed.readRegion(args{:}, ...
+                    MaxBytes=4 * one, MaxPixels=4 * shape(3));
+                t.assertTrue(ok, s.message); t.verifyEqual(v, expected);
+                t.verifyEqual(original.images.readRegion(args{:}), expected);
+                t.verifyEqual(image.readRegion(Frame=k), data(:, :, :, k));
+                [v, ok, s] = image.readRegion(args{:}, MaxBytes=4 * one - 1);
+                verifyFailure(t, v, ok, s, 'ResourceLimit');
+                [v, ok, s] = image.readRegion(args{:}, MaxPixels=4 * shape(3) - 1);
+                verifyFailure(t, v, ok, s, 'ResourceLimit');
+            end
             [v, ok, s] = image.readRegion(Rows=[7 7], Columns=[9 9], ...
                 MaxBytes=bytes, MaxPixels=sampleCount);
             t.assertTrue(ok, s.message);
@@ -44,6 +58,14 @@ classdef ImageRegionTest < NfxTest
                 MaxPixels=4 * sampleCount - 1);
             verifyFailure(t, v, ok, s, 'ResourceLimit');
             t.verifyFalse(file.images.pixelsLoaded);
+        end
+
+        function invalidFrameSelection(t)
+            file = fixtureMotion();
+            for k = {[], true, '1', [1 2], 0, -1, 4, 1.5, NaN, Inf, 1i}
+                [v, ok, s] = file.images.readRegion(Frame=k{1});
+                verifyFailure(t, v, ok, s, 'InvalidInput');
+            end
         end
 
         function returnedArrayIsIndependent(t)

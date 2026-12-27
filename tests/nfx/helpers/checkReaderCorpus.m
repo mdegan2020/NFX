@@ -77,6 +77,18 @@ function checkOne(path, ref, folder, backend, expect)
     end
 
     deferred = file.images;
+    if strcmp(expect, 'exact')
+        % Check the complete metadata-only rewrite independently in both
+        % modes, before the subsequent eager reference read warms any codec.
+        output = [tempname(folder) '.ntf'];
+        for pass = [true false]
+            file.write(output, PassThrough=pass);
+            assert(strcmp(readerDigest(output), ref.sha256) && ...
+                ~any([file.images.pixelsLoaded]), 'oracle:DeferredRewrite', ...
+                'Deferred rewrite changed %s (PassThrough=%d).', path, pass);
+            delete(output);
+        end
+    end
     [selected, ok, status] = file.readSegment(count);
     assert(ok, 'oracle:Selection', '%s, %s', path, status.message);
     assert(isequal([selected.images.pixelsLoaded], (1:count) == count));

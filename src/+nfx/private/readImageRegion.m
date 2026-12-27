@@ -17,7 +17,11 @@ function [pixels, ok, status] = readImageRegion(source, retained, snapshot, opti
     if ~deferred && area(5) == 0
         nfx.internal.warnMemory(samples * width, options.MemoryWarningBytes);
         try
-            pixels = retained(area(1):area(2), area(3):area(4), :, :);
+            if isfield(options, 'Frame')
+                pixels = retained(area(1):area(2), area(3):area(4), :, options.Frame);
+            else
+                pixels = retained(area(1):area(2), area(3):area(4), :, :);
+            end
             ok = true;
         catch exception
             if ~nfx.internal.isAllocationFailure(exception), rethrow(exception); end
@@ -79,6 +83,15 @@ function [area, samples, decoder, status] = regionPlan(source, shape, options, w
         status.code = 'InvalidInput';
         status.message = 'The image has no pixel data.';
         return
+    end
+    if isfield(options, 'Frame')
+        k = options.Frame;
+        if ~validValues(k) || ~isscalar(k) || k < 1 || k > shape(4)
+            status.code = 'InvalidInput';
+            status.message = 'Select one existing, one-based frame.';
+            return
+        end
+        shape(4) = 1;
     end
     rows = [1 shape(1)]; columns = [1 shape(2)];
     if isfield(options, 'Rows'), rows = options.Rows; end

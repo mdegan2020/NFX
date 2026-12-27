@@ -173,6 +173,25 @@ lines are mainly constructor alternatives and defensive formatting/input
 branches. This percentage covers the newly added source files, not the
 entire repository or every possible metadata combination.
 
+## Deferred I/O and structural transfer
+
+`DeferredWriteTest` compares default segment-at-a-time output against
+independent checks and original bytes. Cases cover reblocking, ABPP,
+mixed loaded and deferred images, trusted structural copies, source
+changes, late corrupt blocks and injected write failures.
+`ReaderAcceptanceTest` repeats SNIP checks from deferred files.
+`JPEG2000ReadTest` mutates final tile-part fields for both profiles.
+Exact external fixtures are written through both deferred modes as
+well as the eager path.
+
+`ImageRegionTest` compares selected F/T frame planes with array slices.
+`CollectionReadTest` defers the complete collection, including quick looks,
+and checks aggregate metadata budgets, block retention, timing, availability
+and all-member staging before publication. `CompressedCollectionTest` and
+the opt-in scale classes extend these checks to single-frame C8 blocks.
+See the [isolated measurements](interop/README.md) for comparisons of
+eager, streamed and structural writes.
+
 ## Opt-in large compressed collection
 
 The 2026-10-02 verification passed 2,900 NFX tests with OpenJPEG, followed by

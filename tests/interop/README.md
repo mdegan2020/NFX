@@ -168,6 +168,13 @@ form uses the supplied file directly and ignores the generation options.
   The JSON records requested and effective backends. Peak increase
   is the change in process high-water mark. The peak may
   have already occurred during startup.
+- For rewrite comparisons use the same command with an exact corpus case
+  and no `-Region`. Run `-Mode rewrite` (read all and write), `-Mode stream`
+  (default validated write) and `-Mode copy` (structural pass-through)
+  separately. Each starts timing after the metadata read, checks the
+  whole-file digest after sampling and deletes its temporary output.
+  The copy path performs no entropy or sample checks. Use the stream
+  path to measure a complete pixel validation with lower retention.
 - Endurance intervals include verification. Stable MATLAB descriptors,
   an unchanged fixture directory listing and exact outputs are required.
   The listing excludes the system temporary directory. JPEG2000ReadTest

@@ -51,6 +51,9 @@ classdef (TestTags = {'LargeData'}) ReaderScaleTest < NfxTest
             t.verifyEqual(copy.images(101).FREESA(4).count, 60000);
             t.verifyEqual(copy.images(201).data, uint8(201));
             t.verifyGreaterThan(copy.header.numdes, 0);
+            out = fullfile(t.folder, 'many-copy.ntf');
+            copy.write(out, PassThrough=true);
+            t.verifyEqual(readerDigest(out), readerDigest(path));
         end
 
         function largeAllOmittedMask(t)
@@ -72,6 +75,9 @@ classdef (TestTags = {'LargeData'}) ReaderScaleTest < NfxTest
             [chip, ok, s] = file.images.readRegion(Rows=[100 101], Columns=[200 201]);
             t.assertTrue(ok, s.message);
             t.verifyEqual(chip, repmat(uint8(23), 2));
+            out = fullfile(t.folder, 'omitted-copy.ntf');
+            file.write(out, PassThrough=true);
+            t.verifyEqual(readerDigest(out), readerDigest(path));
             [file, ok, s] = file.readAll(MaxPixels=75000000);
             t.assertTrue(ok, s.message);
             t.verifySize(file.images.data, [5000 15000]);
@@ -90,6 +96,11 @@ classdef (TestTags = {'LargeData'}) ReaderScaleTest < NfxTest
             path = fullfile(t.folder, 'raw.ntf');
             file.write(path);
             clear file
+            pending = nfx.File.read(path, MaxPixels=1);
+            out = fullfile(t.folder, 'raw-copy.ntf');
+            pending.write(out, PassThrough=true);
+            t.verifyEqual(readerDigest(out), readerDigest(path));
+            delete(out);
             [copy, ok, s] = nfx.File.read(path, readAll=true, MaxPixels=prod(shape));
             t.assertTrue(ok, s.message);
             t.verifyEqual(copy.images.data, data);
@@ -109,6 +120,14 @@ classdef (TestTags = {'LargeData'}) ReaderScaleTest < NfxTest
             path = fullfile(t.folder, 'five.ntf');
             file.write(path);
             clear file image
+            pending = nfx.File.read(path, MaxPixels=75000000);
+            out = fullfile(t.folder, 'rewritten.ntf');
+            for pass = [false true]
+                pending.write(out, PassThrough=pass);
+                t.verifyEqual(readerDigest(out), readerDigest(path));
+                t.verifyFalse(any([pending.images.pixelsLoaded]));
+                delete(out);
+            end
             [copy, ok, s] = nfx.File.read(path, readSegment=[2 5]);
             t.assertTrue(ok, s.message);
             t.verifyEqual([copy.images.pixelsLoaded], [false true false false true]);

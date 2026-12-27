@@ -36,6 +36,10 @@ classdef MotionBlock
             obj.start_timestamp = options.start_timestamp; obj.end_timestamp = options.end_timestamp;
             obj.available = options.available;
         end
+        function obj = set.image(obj, image) %#codegen
+            % A block owns its timing whether restored, supplied or edited.
+            obj.image = image.separateTiming();
+        end
         function report = validate(obj) %#codegen
             %VALIDATE - Check supplied boundaries and exact frame containment
             report = newReport('MIE temporal block');
@@ -52,14 +56,15 @@ classdef MotionBlock
                 report = addIssue(report,mieTimeCompare(start,finish) > 0,'TimeOrder','end_timestamp', ...
                     'The block cannot end before it starts.',reference);
             end
+            present = obj.image.header.nrows > 0 && obj.image.header.ncols > 0;
             if ~obj.available
-                report = addIssue(report,~isempty(obj.image.data),'UnavailablePixels','image', ...
+                report = addIssue(report,present,'UnavailablePixels','image', ...
                     'An unavailable block cannot contain pixels.',reference);
                 return
             end
             report = mergeReport(report,validate(obj.image.header),'image.header.');
-            report = addIssue(report,isempty(obj.image.data),'PixelsRequired','image.data', ...
-                'An available block requires native pixels.',reference);
+            report = addIssue(report,~present,'PixelsRequired','image.data', ...
+                'An available block requires native pixels or a deferred source.',reference);
             report = addIssue(report,any(strcmp({obj.image.tre_records.tag},'MTIMSA')), ...
                 'DerivedTiming','image.MTIMSA','The collection attaches the derived timing record.',reference);
             timing = obj.timing; timing.image_seg_index = 1; timing.camera_set_index = 1;

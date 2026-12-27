@@ -1,8 +1,8 @@
-# Run exactly one full, first, metadata or deferred crop request in a fresh process.
+# Run one verified read or rewrite request in a fresh process.
 param(
     [Parameter(Mandatory = $true)][string]$Corpus,
     [int]$FileIndex = 1,
-    [ValidateSet('metadata','first','all','region')][string]$Mode = 'all',
+    [ValidateSet('metadata','first','all','region','rewrite','stream','copy')][string]$Mode = 'all',
     [ValidateSet('auto','matlab','native','mex')][string]$Backend = 'auto',
     [int]$Threads = 4,
     [int[]]$Region = @(),

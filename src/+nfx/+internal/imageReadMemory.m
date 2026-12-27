@@ -24,7 +24,8 @@ function [retained, workspace, samples, encoded, groups] = imageReadMemory(image
             end
         end
         if ~image.pixelsLoaded && selected
-            encoded = encoded + image.li;
+            input = image.sourceBytes();
+            encoded = encoded + input;
             % Input and native-size copy for one segment. Native C8 readers
             % write directly into the retained arrays. Count their additional
             % component storage across concurrent members below.
@@ -52,9 +53,9 @@ function [retained, workspace, samples, encoded, groups] = imageReadMemory(image
                     rows * cols * image.number_bands * sampleBytes * workers;
             end
             if wavelet(k, 1) == 0
-                workspace = max(workspace, image.li + count * sampleBytes + components);
+                workspace = max(workspace, input + count * sampleBytes + components);
             else
-                workspace = max(workspace, image.li);
+                workspace = max(workspace, input);
             end
         end
     end

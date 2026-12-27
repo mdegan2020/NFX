@@ -17,6 +17,7 @@ function measureReaderMemory()
     source.mode = string(job.Mode);
     source.backend = string(job.Backend);
     source.loaded = false(size(source.hashes));
+    writing = any(source.mode == ["rewrite" "stream" "copy"]);
     switch job.Mode
         case 'first'
             args(end+(1:2)) = {'readSegment', 1};
@@ -31,6 +32,11 @@ function measureReaderMemory()
             image = file.images(bounds(1));
             args(end+(1:6)) = {'Rows', bounds(2:3), 'Columns', bounds(4:5), ...
                 'Reduction', bounds(6)};
+        case {'rewrite', 'stream', 'copy'}
+            % Use the same metadata-only starting point in each process.
+            [file, ok, s] = nfx.File.read(source.path, args{:});
+            assert(ok, 'benchmark:Metadata', '%s', s.message);
+            output = fullfile(fixture.Folder, 'rewritten.ntf');
         otherwise
             assert(strcmp(job.Mode, 'metadata'));
     end
@@ -40,7 +46,13 @@ function measureReaderMemory()
         'Region', job.Region, 'FileIndex', job.FileIndex, 'Digest', source.digest, ...
         'Machine', getenv('COMPUTERNAME'), 'MATLAB', version, 'Before', counters(p));
     start = tic;
-    if strcmp(job.Mode, 'region')
+    if writing
+        if source.mode == "rewrite"
+            [file, ok, s] = file.readAll();
+            assert(ok, 'benchmark:Read', '%s', s.message);
+        end
+        file.write(output, PassThrough=source.mode == "copy");
+    elseif strcmp(job.Mode, 'region')
         [value, ok, s] = image.readRegion(args{:});
     else
         [value, ok, s] = nfx.File.read(source.path, args{:});
@@ -57,8 +69,21 @@ function measureReaderMemory()
         source.regionHash = ref.hash;
         source.outputShape = ref.shape;
     end
-    ReaderPerformanceTest.checkResult(source, value);
-    stats.EffectiveBackend = ReaderPerformanceTest.decoder(source, value);
+    if writing
+        assert(all([file.images.pixelsLoaded] == (source.mode == "rewrite")), ...
+            'benchmark:Selection', 'Unexpected retained pixels during rewrite.');
+        assert(strcmp(readerDigest(output), source.digest), ...
+            'benchmark:Rewrite', 'Use an exact byte-preserving corpus for write measurements.');
+        if source.mode == "copy"
+            stats.EffectiveBackend = "structural";
+        else
+            source.loaded(:) = true;
+            stats.EffectiveBackend = ReaderPerformanceTest.decoder(source, file);
+        end
+    else
+        ReaderPerformanceTest.checkResult(source, value);
+        stats.EffectiveBackend = ReaderPerformanceTest.decoder(source, value);
+    end
     stats.PeakIncrease_MiB = stats.After.PeakWorkingSet_MiB - stats.Before.PeakWorkingSet_MiB;
     assert(java.io.File(job.Output).createNewFile(), 'benchmark:Output', ...
         'The measurement output already exists.');

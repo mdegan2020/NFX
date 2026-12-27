@@ -41,6 +41,9 @@ classdef MIECollection
         manifest {mustBeLogicalScalar} = true
         manifest_mtimfa {mustBeLogicalScalar} = false
     end
+    properties (Dependent, SetAccess = private)
+        pixelsLoaded % True if all available images and quick looks are retained
+    end
     properties (Access = private)
         importedLayouts = struct('filename', {}, 'file', {}, 'images', {})
     end
@@ -72,6 +75,61 @@ classdef MIECollection
             end
             obj.blocks(end+1) = block;
         end
+        function value = get.pixelsLoaded(obj)
+            value = all([obj.quicklooks.pixelsLoaded]);
+            for k = find([obj.blocks.available])
+                value = value && obj.blocks(k).image.pixelsLoaded;
+            end
+        end
+
+        function [obj, ok, status] = readBlock(obj, index, options)
+            %READBLOCK - Return a collection with one available block loaded
+            %   [C, OK, STATUS] = C.readBlock(K) retains that block's pixels
+            %   on success. Limits apply to this block. Use the image method
+            %   readRegion(Frame=N) for a temporary frame or chip instead.
+            arguments
+                obj (1,1) nfx.MIECollection
+                index
+                options.MaxPixels
+                options.MaxBytes
+                options.MemoryWarningBytes
+                options.Backend
+                options.Threads
+                options.JPEG2000Backend
+                options.JPEG2000Threads
+            end
+            status = nfx.internal.readStatus(); ok = false;
+            status.scope = 'collection'; status.pixels_complete = obj.pixelsLoaded;
+            if nfx.internal.validReadLimit(index) && index <= numel(obj.blocks)
+                status.index = index;
+            end
+            if status.index == 0 || ~obj.blocks(index).available
+                status.code = 'InvalidInput';
+                status.message = 'Select an available block by its one-based index.';
+                status.metadata_complete = nfx.internal.metadataComplete(obj.validate());
+                return
+            end
+            args = namedargs2cell(options);
+            [image, ok, child] = obj.blocks(index).image.read(args{:});
+            if ~ok
+                if isempty(child.path)
+                    child.scope = status.scope; child.index = index;
+                end
+                child.pixels_complete = status.pixels_complete;
+                child.metadata_complete = nfx.internal.metadataComplete(obj.validate());
+                status = child; return
+            end
+            candidate = obj; candidate.blocks(index).image = image;
+            report = candidate.validate();
+            status.metadata_complete = nfx.internal.metadataComplete(report);
+            if ~report.valid
+                ok = false; status.code = 'MalformedFile';
+                status.message = report.issues(1).message; return
+            end
+            obj = candidate;
+            status.pixels_complete = obj.pixelsLoaded;
+        end
+
         function report = validate(obj) %#codegen
             %VALIDATE - Check the entire planned collection before output
             arguments
@@ -93,12 +151,21 @@ classdef MIECollection
             %WRITE - Validate all outputs, then publish files and the manifest
             %   PATHS = WRITE(OBJ,FOLDER) returns published paths in write
             %   order. Overwrite=true permits per-file replacement.
+            %   PassThrough=true copies structurally checked, unchanged
+            %   deferred payloads without sample checks. MaxBytes limits the
+            %   deferred bytes per member. MaxPixels limits one decode.
+            %   A collection with deferred inputs stages every member in the
+            %   output folder before publishing any of them.
             %   A later failure reports the paths already published; output
             %   protection applies per file, not to the collection as a unit.
             arguments
                 obj (1,1) nfx.MIECollection
                 folder {mustBeTextScalar,mustBeNonempty}
                 options.Overwrite {mustBeLogicalScalar} = false
+                options.PassThrough {mustBeLogicalScalar} = false
+                options.MaxPixels
+                options.MaxBytes
+                options.MemoryWarningBytes
             end
             files = plan(obj); folder = char(folder);
             if ~isfolder(folder), error('nfx:Destination','The collection folder must already exist.'); end
@@ -111,7 +178,8 @@ classdef MIECollection
                 end
             end
             order = [find(~[files.manifest]) find([files.manifest])];
-            published = publishCollection(files,paths,order,options.Overwrite);
+            published = publishCollection(files, paths, order, options, ...
+                ~obj.pixelsLoaded, @(file) file.checkSources());
         end
     end
     methods (Static)
@@ -122,6 +190,9 @@ classdef MIECollection
             %   Supply a cell or string vector of filenames for an explicit
             %   collection, including one without a manifest. List order
             %   does not matter. Directories are never scanned for members.
+            %   readAll defaults to true for collections. readAll=false
+            %   binds every member's metadata while deferring all imagery,
+            %   including quick looks. Use readBlock to retain one block.
             %
             %   MaxBytes and MaxPixels bound aggregate bytes and decoded
             %   samples; both default to FLINTMAX, as does MaxFiles.
@@ -131,9 +202,10 @@ classdef MIECollection
             %   Backend and Threads apply to every frame. JPEG2000Backend
             %   and JPEG2000Threads override these choices for C8 frames.
             %
-            %   See also File.read, plan, write
+            %   See also File.read, readBlock, plan, write
             arguments
                 source
+                options.readAll = true
                 options.MaxBytes = flintmax
                 options.MaxPixels = flintmax
                 options.MaxFiles = flintmax

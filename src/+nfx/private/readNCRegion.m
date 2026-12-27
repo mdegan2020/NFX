@@ -6,7 +6,15 @@ function [pixels, status] = readNCRegion(fid, source, area, options, decoder)
     height = h.nppbv; width = h.nppbh;
     first = floor(([area(1) area(3)] - 1) ./ [height width]);
     last = floor(([area(2) area(4)] - 1) ./ [height width]);
-    bytes = height * width * l.bands * source.frames * (l.nbpp / 8);
+    frameBytes = height * width * l.bands * (l.nbpp / 8);
+    stride = frameBytes * source.frames;
+    skip = 0; frames = source.frames;
+    if isfield(options, 'Frame')
+        skip = (double(options.Frame) - 1) * frameBytes;
+        frames = 1;
+        entry.layout.imode = 'B';
+    end
+    bytes = frameBytes * frames;
     if prod(last - first + 1) * bytes > options.MaxBytes
         status.code = 'ResourceLimit';
         status.message = 'The selected NC blocks exceed MaxBytes.';
@@ -14,11 +22,11 @@ function [pixels, status] = readNCRegion(fid, source, area, options, decoder)
     end
     outRows = area(2) - area(1) + 1;
     outCols = area(4) - area(3) + 1;
-    output = outRows * outCols * l.bands * source.frames * l.nbpp / 8;
+    output = outRows * outCols * l.bands * frames * l.nbpp / 8;
     nfx.internal.warnMemory(output + 3 * bytes, options.MemoryWarningBytes);
     type = 'uint8';
     if l.nbpp == 16, type = 'uint16'; end
-    result = zeros(outRows, outCols, l.bands, source.frames, type);
+    result = zeros(outRows, outCols, l.bands, frames, type);
     % Supply the regular checked decoder with the significant dimensions
     % of this block, including partial right and bottom edges.
     entry.location.dataOffset = 0;
@@ -33,10 +41,10 @@ function [pixels, status] = readNCRegion(fid, source, area, options, decoder)
             x = col * width;
             cols = max(area(3), x + 1):min(area(4), x + width);
             entry.layout.ncols = min(width, l.ncols - x);
-            offset = (row * l.nbpr + col) * bytes;
+            offset = (row * l.nbpr + col) * stride + skip;
             raw = nfx.internal.readRange(fid, source.entry.location.dataOffset + offset, bytes);
             [block, ok, status] = nfx.internal.readNC( ...
-                raw, entry, source.frames, flintmax, decoder);
+                raw, entry, frames, flintmax, decoder);
             if ~ok
                 status.offset = status.offset + offset;
                 return
