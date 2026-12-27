@@ -86,6 +86,11 @@ identified numeric elements to NaN and retain all other nulls. Partial
 dates keep their literal trailing dashes. Fixed-width sample and additional
 parameter text rows retain their padding.
 
+At `generation_count = 0`, ignore the generation date and time when
+interpreting the sensor (Appendix Z §Z.5.1.5). Each may be a dash fill
+or a populated field. Populated values retain their text and must match
+the date and UTC time formats. A positive count requires both values.
+
 Module 12 groups merge by type in first-seen order. Samples and duplicate
 or nonmonotonic times keep their original order. Time stamps remain
 relative to start time. Pixel groups and other repeated groups retain
@@ -101,7 +106,10 @@ The sensor holds resolved uncertainty references. For each supplied
 side, `audit.references` preserves the original and resolved tokens
 without field padding, token byte offset, and physical and logical target
 indices. Scalar targets have null group and sample numbers. For example,
-`12d3.2` may address `12d1.4` after consolidation. The missing second
+`12d3.2` may address `12d1.4` after consolidation. Appendix Z §Z.4.8.2
+allows zero-padded loop counters. For example, `12d03.0002` identifies
+the same physical sample. Preserve this spelling in `originalReference`.
+Resolved references use unpadded counters. The missing second
 side is recorded as a text fill. Under Appendix Z §Z.5.14.1, an encoded
 zero sigma (absent second target or the same target) maps to the MATLAB
 sentinel `1e-100`. Zero correlation between distinct targets stays zero.

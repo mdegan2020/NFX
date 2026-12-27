@@ -81,12 +81,14 @@ expected error fields. The two-image file has three logical attachments.
 Its first image has a single record followed by a split attachment.
 The second image uses all fifteen modules. A second file exercises the
 same split across an inline area and a TRE overflow DES, with a second
-attachment in the other image. The kit is synthetic and is
-rebuilt from [test source](tests/fixtures.js).
+attachment in the other image. A third file puts 30,000 posts across
+twelve physical records, with a second independent attachment. These
+test files are synthetic, built from [fixture source](tests/fixtures.js)
+and the [scanner generator](tests/scale.js).
 
 ## MATLAB reference checks
 
-Run the export above first. Use a clean MATLAB session per revision with
+Build the package and run the export above first. Use a clean MATLAB session per revision with
 only that checkout's `src` and the current `web/tests` on the path. With
 the current repository as the working directory, capture one result per
 revision under the ignored test directory. Check `which nfx.SENSRB` first.
@@ -103,13 +105,20 @@ node web/tests/compare.js 20be5fad web/tests/data/m10.json
 node web/tests/compare.js c1ce962 web/tests/data/m11.json
 ```
 
-The original reader at `20be5fad` rejects an early split, its enclosing
-file and the alternate latitude spelling. M11 at `c1ce962` accepts them.
+The original reader at `20be5fad` rejects an early split, the three
+files containing early breaks and the alternate latitude spelling. M11 at `c1ce962` accepts them.
 Both reject an orphan and a mismatched continuation. Their internal
 diagnostic labels can differ. The comparison preserves these differences
 and checks all 90 public properties, singleton arrays and numeric fill
-paths on each successful result.
+paths for every successful detached case and file selection. M11 reads
+all nine logical attachments across the three synthetic files.
 
+Two permitted encodings outside those fixtures differ from the M11
+MATLAB byte replay check. Appendix Z §Z.4.8.2 allows zero-padded loop
+indices. The web reader preserves `11c01.1` in the audit and resolves
+it to `11c1.1`. Section Z.5.1.5 allows a populated generation date and
+time at generation zero. The web reader retains these values for audit.
+Ignore them when interpreting the sensor.
 
 ## External inventory checks
 
@@ -124,3 +133,77 @@ test suite. All source products, extracted bytes and reports stay local.
 Add `--decode` to process every inventoried SENSRB. This independently
 slices the listed payloads, checks the physical-to-logical mapping and
 reports the total number of attachments, records and time samples.
+
+For the optional M11 qualification check, use the final suite from the
+repository root.
+
+```sh
+node web/tests/corpus.js tests/data/m11/suite/manifest.json --decode --m11
+```
+
+The intermediate `tests/data/m11/qualification` set has 53 images.
+Omit `--m11` when exploring that set or a different corpus.
+
+The `--m11` check verifies 27 readable products, 55 images and 160,000
+time/value pairs against the physical bytes. If the manifest includes
+the 14 full-reader negative controls, the metadata test checks them
+separately. Five legacy/NSIF headers are unsupported, one image extension
+has a malformed length, one SENSRB has a blank required field and the
+remaining seven permit inventory without interpreting the rest of the
+file. Successful inspection alone is insufficient to validate a product.
+
+To test a trusted extracted kit in all three browsers, build the matching
+checkout, install the browser test dependencies above and run
+
+```sh
+node web/tests/browsers.js --m11 path/to/extracted-kit
+```
+
+This uses the final suite and the three kit fixtures as disk-backed
+files. It compares cold worker replies to the ES build, checks the
+budget for each selection and issues nine concurrent detached requests.
+All products remain local.
+
+For a MATLAB comparison of the same nine SENSRB-bearing products, pass
+the containing suite directory as the third argument of
+`exportMatlabReference`. Append that directory to each `compare.js`
+command. The older baseline agrees on four selections (65,000 posts).
+It rejects five with alternate padding or early splits. M11 agrees on
+all nine. No corpus or reference output is distributed with the reader.
+
+## Qualification
+
+The [web manual](../manuals/NFX-Web.tex) includes requirements, integration
+examples, the build and the test plan. Use
+`python manuals/build.py --web-only` for its local review PDF.
+
+After compiling the native metadata tests and web package, run the
+following from the checkout root. Adjust the executable path for other
+generators and platforms.
+
+```sh
+node web/tests/differential.js artifacts/metadata/Release/metadata_replay.exe
+node web/tests/endurance.js 500
+```
+
+The first command cross-checks native and WASM outcomes and locations
+for deterministic vectors including truncations, bad counts, signed
+coordinates, optional modules and overflow. Repeat with a separate
+`-DNFX_METADATA_SANITIZE=ON` build for AddressSanitizer checks. Both
+targets share a parser. Contract fixtures and the frozen MATLAB readers
+supply independent expected values.
+
+The endurance harness repeats inspection, warm file selection, detached
+decoding, late corruption and recovery. It checks every post every cycle
+and reports local timings and WASM linear memory before and after the
+measured interval. JavaScript heap and total process memory are separate.
+
+With CMake on PATH and Visual Studio 2022 Code Coverage installed, run
+`./web/tests/coverage.ps1` in PowerShell. To choose a specific installation,
+pass `-CompilerRoot` with its Visual Studio 2022 installation path.
+The script reports the union of native production lines across the
+standalone tests and replay driver, and Node coverage of the generated
+ES entry point. It excludes test drivers,
+the SDK, WASM-only glue and example wrappers. Outputs remain under
+ignored `web/coverage/` and `web/tests/output/`. A covered line does
+not establish that all branches or semantic cases were exercised.

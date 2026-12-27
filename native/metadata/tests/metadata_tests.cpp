@@ -30,17 +30,23 @@ void indexExample(const std::string& sensor) {
         + "U" + blanks + "00000000000" + std::string(45, ' ')
         + decimal(size, 12) + "000404001" + decimal(header.size(), 6)
         + decimal(pixels, 10) + std::string(25, '0') + header;
-    Index idx(size);
-    while (idx.request().length) {
-        const auto r = idx.request();
-        require(r.offset + r.length <= source.size() - sensor.size() + 1,
-                "index entered payload");
-        // The view supplied to feed is deliberately temporary.
-        idx.feed(source.substr(static_cast<std::size_t>(r.offset), r.length));
+    for (std::size_t selected = 0; selected <= 2; ++selected) {
+        Index idx(size, selected);
+        while (idx.request().length) {
+            const auto r = idx.request();
+            require(r.offset + r.length <= source.size() - sensor.size() + 1,
+                    "index entered payload");
+            // The view supplied to feed is deliberately temporary.
+            idx.feed(source.substr(static_cast<std::size_t>(r.offset), r.length));
+        }
+        const auto index = idx.finish();
+        if (selected == 2) {
+            require(!index && index.error.code == "MissingSelection", "absent image");
+            continue;
+        }
+        require(index && index.json.find("\"dataLength\":6000000000") != std::string::npos, "64-bit length");
+        require(index.json.find("\"offset\":857") != std::string::npos, "absolute payload offset");
     }
-    const auto index = idx.finish();
-    require(index && index.json.find("\"dataLength\":6000000000") != std::string::npos, "64-bit length");
-    require(index.json.find("\"offset\":857") != std::string::npos, "absolute payload offset");
 }
 
 void seriesExample(const std::string& sensor) {

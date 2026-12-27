@@ -124,19 +124,13 @@ struct Sensor {
         return word;
     }
 
-    double numeric(Cursor& c, View key, std::size_t width, char format,
-                   double low, double high, bool optional = false) {
+    double clockSeconds(Cursor& c, View key) {
         const auto start = c.at();
-        const auto word = c.text(width, key);
-        fields.key(key);
-        if (optional && fill(word)) {
-            unknown(c, "/" + std::string(key), word, true);
-            fields.null();
-            return std::numeric_limits<double>::quiet_NaN();
-        }
+        const auto word = c.text(14, key);
         double value = 0;
-        if (!decimal(word, format, value) || value < low || value > high)
-            c.fail("InvalidPayload", "Invalid numeric field", key, start);
+        if (!decimal(word, 'N', value) || value < 0 || value >= 86400)
+            c.fail("InvalidPayload", "Time outside UTC day", key, start);
+        fields.key(key);
         fields.number(value);
         return value;
     }
@@ -156,10 +150,10 @@ struct Sensor {
         angle = text(c, "angular_unit", 3, false, {"DEG","RAD","SMC"});
         const auto first = text(c, "start_date", 8);
         if (!date(first)) c.fail("InvalidPayload", "Invalid start date", "start_date", 140);
-        const auto start = numeric(c, "start_time", 14, 'N', 0, 86399.99999999);
+        const auto start = clockSeconds(c, "start_time");
         const auto last = text(c, "end_date", 8);
         if (!date(last)) c.fail("InvalidPayload", "Invalid end date", "end_date", 162);
-        const auto finish = numeric(c, "end_time", 14, 'N', 0, 86399.99999999);
+        const auto finish = clockSeconds(c, "end_time");
         const auto n = std::min(first.find('-'), last.find('-'));
         if (last.substr(0, n) < first.substr(0, n))
             c.fail("InvalidPayload", "End date precedes start", "end_date", 162);
@@ -167,13 +161,14 @@ struct Sensor {
             c.fail("InvalidPayload", "End time precedes start", "end_time", 170);
         const auto count = c.integer(2, "generation_count");
         fields.put("generation_count", count);
+        // Appendix Z.5.1.5 permits, but does not require, dash fills at generation zero.
         const auto day = text(c, "generation_date", 8, !count);
-        const auto clock = text(c, "generation_time", 10, !count);
-        if (count ? !digits(day) || !date(day) : !day.empty())
+        if (!day.empty() && (!digits(day) || !date(day)))
             c.fail("InvalidPayload", "Invalid generation date", "generation_date", 186);
-        if (count ? clock.size() != 10 || !digits(clock.substr(0, 6)) || clock[6] != '.' ||
-            !digits(clock.substr(7)) || clock.substr(0, 2) > "23" || clock.substr(2, 2) > "59" ||
-            clock.substr(4, 2) > "59" : !clock.empty())
+        const auto clock = text(c, "generation_time", 10, !count);
+        if (!clock.empty() && (clock.size() != 10 || !digits(clock.substr(0, 6)) ||
+            clock[6] != '.' || !digits(clock.substr(7)) || clock.substr(0, 2) > "23" ||
+            clock.substr(2, 2) > "59" || clock.substr(4, 2) > "59"))
             c.fail("InvalidPayload", "Invalid generation time", "generation_time", 194);
     }
 

@@ -177,6 +177,28 @@ test("static fills stay distinct from omitted fields, blanks and zero", () => {
     assert.equal(decode(patch(full, 396, "2024----")).sensor.calibration_date, "2024----");
 });
 
+test("unadjusted data permits a generation date and time or independent fills", () => {
+    const unadjusted = patch(full, 184, "00");
+    const { sensor, audit } = decode(unadjusted);
+    assert.equal(sensor.generation_count, 0);
+    assert.equal(sensor.generation_date, "20260915");
+    assert.equal(sensor.generation_time, "120001.000");
+    assert.ok(!audit.unknowns.some(item => item.path.startsWith("/generation_")));
+    for (const [at, field, width, invalid] of [
+        [186, "generation_date", 8, "20260229"], [194, "generation_time", 10, "240000.000"],
+    ]) {
+        const fill = "-".repeat(width);
+        const partial = decode(patch(unadjusted, at, fill));
+        assert.equal(partial.sensor[field], "");
+        assert.deepEqual(partial.audit.unknowns.filter(item => item.path.startsWith("/generation_")),
+            [{ path: "/" + field, kind: "text", record: 1, offset: at, raw: fill }]);
+        const error = { code: "InvalidPayload", record: 1, field, offset: at };
+        assert.throws(() => decode(patch(full, at, fill)), error);
+        assert.throws(() => decode(patch(full, at, invalid)), error);
+        assert.throws(() => decode(patch(unadjusted, at, invalid)), error);
+    }
+});
+
 test("content requirements admit level-8 scanners without velocity", () => {
     for (const method of ["Pushbroom", "Whiskbroom", "Multi-Frame", "Multi-MIDSI"]) {
         const withVelocity = full.replace("Single Frame   ", method.padEnd(15));
@@ -247,4 +269,18 @@ test("all encoded numeric scalar and loop targets can be audited together", () =
     for (const ref of audit.references) {
         assert.equal(payload.slice(ref.offset, ref.offset + 11).trimEnd(), ref.originalReference);
     }
+});
+
+test("padded loop counters keep original tokens and resolve to numeric targets", () => {
+    // STDI-0002 Vol. 1 Appendix Z, Z.4.8.2, permits leading zeros.
+    const input = patch(full, 1068, "11c01.1    11c1.001   0.00000E00");
+    const { sensor, audit } = decode(input);
+    assert.equal(sensor.uncertainty_data[0].uncertainty_value, 1e-100);
+    assert.deepEqual(audit.references.slice(0, 2).map(r => [r.originalReference, r.resolvedReference]),
+        [["11c01.1", "11c1.1"], ["11c1.001", "11c1.1"]]);
+    const raw = cases.find(c => c.name === "remapped").payloads[0];
+    const repeated = decode(raw.replace("12d3.2     ", "12d03.0002 "));
+    assert.equal(repeated.audit.references[0].originalReference, "12d03.0002");
+    assert.equal(repeated.audit.references[0].resolvedReference, "12d1.4");
+    assert.equal(repeated.sensor.uncertainty_data[0].uncertainty_first_type, "12d1.4");
 });

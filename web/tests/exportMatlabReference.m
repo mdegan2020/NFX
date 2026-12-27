@@ -1,10 +1,11 @@
-function exportMatlabReference(dataFolder, destination)
+function exportMatlabReference(dataFolder, destination, corpusFolder)
 %exportMatlabReference Capture public MATLAB SENSRB fields for JS comparison.
 %   Run in an isolated MATLAB with just the desired revision's src on its
 %   path. Run node web/tests/export.js first. Output stays in ignored data.
     arguments
         dataFolder (1, 1) string
         destination (1, 1) string
+        corpusFolder (1, 1) string = ""
     end
     names = ["minimal", "complete", "split", "remapped", "unknown", ...
         "spelling", "zero", "orphan", "mismatch"];
@@ -23,15 +24,54 @@ function exportMatlabReference(dataFolder, destination)
         end
         result.(name) = item;
     end
-    [file, ok, status] = nfx.File.read(fullfile(dataFolder, "multiple.ntf"));
-    result.multiple = struct('ok', ok, 'code', status.code);
-    if ok
-        result.multiple.counts = arrayfun(@(im) im.treCount('SENSRB'), file.images);
+    for name = ["multiple", "overflow", "scanner"]
+        [file, ok, status] = nfx.File.read(fullfile(dataFolder, name + ".ntf"));
+        item = struct('ok', ok, 'code', status.code);
+        if ok
+            item.counts = arrayfun(@(im) im.treCount('SENSRB'), file.images);
+            for k = 1:numel(file.images)
+                for j = 1:item.counts(k)
+                    [sensor, found, why] = file.images(k).SENSRB(j);
+                    assert(found, why.message);
+                    count = numel(sensor.physicalRecords());
+                    [out, fills] = publicFields(sensor, count);
+                    key = sprintf('s%d_a%d', k, j);
+                    item.(key) = struct('sensor', out, 'unknowns', {fills}, ...
+                        'records', count);
+                end
+            end
+        end
+        result.(name) = item;
+    end
+    if strlength(corpusFolder)
+        names = ["simulated-pushbroom", "five-whiskbroom", ...
+            "latitude-signed-fixed", "latitude-signed-padded", ...
+            "minimal-standard-split", "minimal-early-split", ...
+            "alternate-boundary", "split-2500", "split-99900"];
+        for name = names
+            item = referenceFile(fullfile(corpusFolder, name + ".ntf"));
+            result.corpus.(replace(name, "-", "_")) = item;
+        end
     end
     fid = fopen(destination, 'w');
     assert(fid >= 0, 'Cannot open reference output.');
     close = onCleanup(@() fclose(fid));
     fprintf(fid, '%s\n', jsonencode(result));
+end
+
+function item = referenceFile(filename)
+    [file, ok, status] = nfx.File.read(filename, Backend='matlab');
+    item = struct('ok', ok, 'code', status.code);
+    if ~ok, return; end
+    image = file.images(1);
+    assert(image.treCount('SENSRB') == 1);
+    [sensor, ok, status] = image.SENSRB();
+    item = struct('ok', ok, 'code', status.code);
+    if ok
+        count = nnz(strcmp({image.tre_records.tag}, 'SENSRB'));
+        [item.sensor, item.unknowns] = publicFields(sensor, count);
+        item.records = count;
+    end
 end
 
 function value = bytes(path)

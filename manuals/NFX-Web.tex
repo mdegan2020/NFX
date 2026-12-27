@@ -1,0 +1,539 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage{nfxmanual}
+\input{nfxwebversion.tex}
+\renewcommand{\NFXtocsize}{\small}
+\begin{document}
+\manual{8}{Offline metadata reader}{NFX Web\\Metadata reader}
+  {Inspect NITF 2.1 files and decode image SENSRB attachments from
+   JavaScript, including overflow records and split time series.}
+  {Browser developers, sensor metadata users and engineers maintaining
+   a local copy of the reader.}
+  {Package \WebVersion\quad / \quad Schema 1\quad / \quad Requirements,
+   integration, build and verification}
+
+\section{Open a file with the offline kit}
+\lead{Start with the two-image example. Its first image has two
+attachments. Selecting the second one lets you follow a time series
+from an inline field into a data extension segment.}
+
+\subsection{A first inspection}
+\begin{enumerate}
+\item Extract the integration ZIP. Open \code{package/inspect.html}
+directly in a browser. The file includes its JavaScript and WebAssembly.
+A server and a MATLAB installation are unnecessary.
+\item Choose \code{fixtures/overflow.ntf}. The inventory reports two
+image segments and four logical sensor attachments. Look under
+\code{images[0].sensrb[1].records}. The first record is inline. The
+second comes from DES number 2.
+\item Choose image 1, SENSRB 2 and click \key{Read SENSRB}. The first
+\code{time_stamped_data} group has type \code{10a}. Its timestamps are
+\code{[1, 2, 2, 1]} and values are \code{[10, 20, 21, 40]}.
+Both observations at time 2 survive. The final observation goes back
+to time 1.
+\item Read image 2, SENSRB 1 to exercise all fifteen modules. Inspect
+\code{audit.references} and \code{audit.unknowns}. The inspector
+prints the word \code{unknown} for a numeric fill. JavaScript receives
+\code{NaN}.
+\end{enumerate}
+
+\subsection{What the reader establishes}
+The inventory describes ranges, direct TRE envelopes and candidate
+attachment boundaries. Reading an attachment checks its field structure,
+repeated context and uncertainty targets. No operation requests image
+pixels, constructs a camera, filters observations or certifies the file.
+The examples contain synthetic data. The reader never sends selected
+content over a network.
+
+\callout{Independent package}{Read \code{reader.version} for the
+distribution version and \code{reader.schemaVersion} for the shape of
+the result. Use the JavaScript, binary and declarations from one build.
+An initialization error identifies incompatible module bytes.}
+
+\clearpage
+\section{Integrate the module}
+\lead{Pass the module bytes once. Retain the reader and original file
+inside the worker for as long as selections are needed.}
+
+\subsection{Entry point and public types}
+Install the local package archive or import \code{./index.js} from an
+extracted package. The directory includes \code{index.d.ts}. The URL-free
+factory accepts an \code{ArrayBuffer} or \code{Uint8Array} containing
+\code{nfx.wasm}. Supply bytes from an application bundle or an
+initialization message. Use a trusted copy of the matching binary.
+
+\begin{terminal}
+import { createNfxMetadata, NfxError } from "nfx-web";
+
+export async function openFile(wasmBytes, file) {
+    const reader = await createNfxMetadata({ wasmBytes });
+    const info = await reader.inspectNitf(file);
+    const choices = info.images.flatMap(image =>
+        image.sensrb.map(sensor => ({
+            segment: image.index,
+            attachment: sensor.attachment,
+        })));
+    return {
+        choices,
+        read: selection => reader.readSensrb(file, selection),
+    };
+}
+\end{terminal}
+
+\subsection{Selectors and indices}
+\begin{tabularx}{\linewidth}{@{}P{.26\linewidth}Y@{}}
+\toprule
+\key{Identifier} & \key{Counting rule}\\
+\midrule
+\code{segment} & One-based image number in file order. Graphics, text
+and DESs have their own sequences. Display levels are irrelevant.\\
+\code{attachment} & One-based logical SENSRB occurrence within this
+image. Each leader starts the next occurrence. Other tags do not
+consume a number.\\
+Record and group & Physical record numbers count within an attachment.
+Physical group numbers restart per record and module. Logical indices
+count after consolidation.\\
+JavaScript arrays & Use zero-based array positions and JSON Pointer
+indices. Byte offsets also start at zero.\\
+\bottomrule
+\end{tabularx}
+
+Both selectors are required. Present the available choices to the user
+or pass one explicit selection from your application's own policy.
+An empty inventory is a valid outcome for an image without SENSRB.
+
+\clearpage
+\section{Control what is read}
+\lead{An inventory can cover a very large image collection with a
+small number of metadata bytes. A separate limit applies to each
+operation, including a later selection on the same file.}
+
+\subsection{Inspection and selection}
+\begin{terminal}
+const info = await reader.inspectNitf(file, { maxBytes: 65536 });
+const chosen = await reader.readSensrb(file, {
+    segment: 1,
+    attachment: 2,
+    maxBytes: 2 * 1024 * 1024,
+});
+console.log(info.bytesRead, chosen.audit.bytesRead);
+\end{terminal}
+These limits are examples. Omit \code{maxBytes} to impose no application
+byte limit. Supply a nonnegative safe integer to cap the sum of requested
+bytes, including repeated reads. A rejected range is never issued. The
+limit covers source bytes. Returned objects, temporary copies, JS heap
+and WASM memory also need space.
+
+An inspection reads directory and subheader ranges, TRE envelopes and
+up to one discriminator byte per direct image SENSRB. It checks DES
+ownership before attributing overflow. It skips image bodies, lookup
+tables, ordinary DES bodies and unrelated TRE payloads. Structural
+problems in related headers may still prevent a selection.
+
+A cold selection indexes the file and scans the selected image's TREs.
+It decodes just the requested attachment. After a successful inspection
+of the same native \code{File} or \code{Blob} on the same reader, the
+selection can reuse private locations. Editing the returned inventory
+cannot redirect it. A new inspection always costs another header read.
+A structured clone, a different reader, a wrapped Blob or a custom
+range source can require indexing again.
+
+\subsection{Detached records}
+\begin{terminal}
+const records = [];
+for (const location of info.images[0].sensrb[1].records) {
+    const { offset, length } = location;
+    const part = file.slice(offset, offset + length);
+    records.push(new Uint8Array(await part.arrayBuffer()));
+}
+const detached = reader.decodeSensrb(records);
+\end{terminal}
+This example assumes the second attachment exists. Use the payloads
+alone, in inventory order. Exclude the six-byte tag and five-byte
+length. The synchronous decoder counts only the supplied payload bytes.
+
+\clearpage
+\section{Interpret the sensor}
+\lead{The result has two parts. Read metadata from \code{sensor} and
+retain \code{audit} to recover the original record locations.}
+
+\subsection{Public fields}
+The TypeScript interface \code{Sensrb} lists all 90 public properties.
+Scalar property names follow the MATLAB API. \code{cetag} is
+\code{SENSRB}. For a single record, \code{cel} is its original payload
+length. It is null for split attachments. Each physical length appears
+in \code{audit.records}.
+
+\begin{tabularx}{\linewidth}{@{}P{.15\linewidth}P{.33\linewidth}Y@{}}
+\toprule
+\key{Module} & \key{Contents} & \key{Interpretation}\\
+\midrule
+1 & Collection context & Dates, units, geodetic type, collection clock
+and generation information. Preserve partial dates.\\
+2--4 & Array, calibration and formation & Omitted modules retain empty
+text and null numbers. \code{transform_param} is an array.\\
+5--6 & Reference and position & Use the declared geodetic or Cartesian
+frame. A reference time or a complete reference pixel is required.\\
+7--10 & Angles, vectors, quaternion and velocity & Interpret angle
+values in the stated units. Missing velocity is never inferred.\\
+11 & \code{point_data} & Ordered sets with parallel numeric vectors
+for row, column, latitude, longitude, elevation and range.\\
+12 & \code{time_stamped_data} & One logical sequence per type,
+in first-seen order. Time offsets are relative to start time.\\
+13 & \code{pixel_referenced_data} & Ordered groups. Rows and columns
+pair with the corresponding typed sample.\\
+14 & \code{uncertainty_data} & Resolved references and a standard
+deviation or correlation. See the reference audit.\\
+15 & \code{additional_parameter_data} & Parameter name, width and
+fixed-width rows with padding intact.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Typed sample vectors}
+A time group has \code{time_stamp_type}, \code{time_stamp_time} and
+\code{time_stamp_value}. Read the latter's \code{numeric} or
+\code{text} array. The inactive vector is empty. The corresponding
+pixel property is \code{pixel_reference_value}. Single samples remain
+one-element arrays. Dynamic samples use the encoding and width of
+their indexed field.
+
+At \code{generation_count = 0}, ignore the generation date and time
+(Section Z.5.1.5). The reader retains populated values. A positive
+count requires both fields.
+
+\clearpage
+\section{Keep unknowns and uncertainty references}
+\subsection{JSON and structured cloning}
+Structured cloning preserves \code{NaN}. JSON represents it as null.
+Persist the complete sensor and audit together. For a trusted reader
+result, each numeric fill identifies exactly which null to restore.
+Pointer paths are relative to the sensor. A repeated reference field
+can produce one fill per physical record at the same path.
+
+\begin{tabularx}{\linewidth}{@{}P{.34\linewidth}P{.19\linewidth}Y@{}}
+\toprule
+\key{Meaning} & \key{JavaScript} & \key{JSON and audit}\\
+\midrule
+Absent numeric field & \code{null} & Null without a fill entry.\\
+Unknown numeric field & \code{NaN} & Null with a numeric fill.\\
+Zero measurement & \code{0} & Zero. The zero sigma rule below is
+specific to uncertainty.\\
+Blank or absent text & Empty string & Empty string without a fill.\\
+All-dash unknown text & Empty string & Empty string with a text fill.\\
+Fixed-width sample text & String row & Preserves padding, including
+blanks in additional parameter rows.\\
+Missing group & \code{[]} & Empty array.\\
+\bottomrule
+\end{tabularx}
+
+For example, \code{/point_data/0/p_latitude/0} identifies the first
+latitude in the first point set. A fill also carries its raw token,
+kind, one-based physical record and zero-based offset.
+
+\subsection{Uncertainty rules}
+Each supplied side has an entry in \code{audit.references} with its
+original token and resolved target, the uncertainty entry number, the
+side, and the physical and logical locations. A scalar has null group
+and sample numbers. The missing second side has a text fill instead.
+A first-record uncertainty cannot target a post in a later record.
+Section Z.4.8.2 allows leading zeros on loop counters. The web reader
+retains \code{11c01.1} in the audit and resolves it to \code{11c1.1}.
+The M11 MATLAB reader rejects that spelling during byte replay.
+
+An omitted or identical second target denotes a standard deviation.
+Appendix Z, section Z.5.14.1, assigns a special meaning to an encoded
+zero sigma. The decoded value follows MATLAB's \(10^{-100}\) sentinel.
+A zero correlation between distinct targets remains zero. A correlation
+must be in \([-1,1]\).
+
+\callout{Example}{In \code{fixtures/remapped.json}, the second sample
+of the third physical time group is the fourth sample of the first
+logical group. The original \code{12d3.2} becomes \code{12d1.4}.}
+
+\clearpage
+\section{Trace a sample to the source}
+\lead{A run in \code{audit.groups} describes the original fixed-stride
+bytes of one physical group. Its location remains usable even if the
+logical vector contains many merged runs.}
+
+\subsection{Find a logical post}
+Given a one-based logical group and sample number, locate the run
+whose interval includes that sample. Each run starts at
+\code{firstLogicalSample} and contains \code{count} elements.
+\begin{terminal}
+function locate(audit, group, sample) {
+    const run = audit.groups.find(g =>
+        g.module === 12 && g.logicalGroup === group &&
+        g.firstLogicalSample <= sample &&
+        sample < g.firstLogicalSample + g.count);
+    if (!run) return null;
+    const j = sample - run.firstLogicalSample;
+    return {
+        record: run.physicalRecord,
+        group: run.physicalGroup,
+        sample: j + 1,
+        offset: run.offset + j * run.stride,
+        length: run.stride,
+    };
+}
+\end{terminal}
+
+In module 12, each run starts with a twelve-byte timestamp followed
+by its indexed value. The stride includes both fields. For module 13,
+the first sixteen bytes of each sample contain row and column. Use the
+same interval rule for point sets and additional parameters, replacing
+the module selector.
+
+\subsection{Offset origin}
+With \code{offsetKind} equal to \code{file}, every audit offset counts
+from the start of the file. The payload starts just after the eleven
+envelope bytes. A run in an overflow DES can be far from the image.
+With \code{offsetKind} equal to \code{payload}, offsets start at zero
+within the indicated record. To convert a detached position, add its
+record's absolute payload start from the inventory.
+
+\callout{Ordering}{Follow the inventory order even if byte offsets
+decrease. NFX orders extended fields, user-defined fields, extended
+overflow and user overflow. It keeps only contiguous continuations
+together. It never sorts or deduplicates time posts.}
+
+\clearpage
+\section{Deploy in a worker}
+\lead{Choose an embedded worker for a single script or bundle the
+module and supply bytes yourself. Both worker examples preserve request
+IDs and transport numeric fills through structured cloning.}
+
+\subsection{Embedded worker}
+Include \code{nfx.worker.js} as text in the application bundle. For
+an offline application that permits Blob workers, start the worker as
+shown below. Retain the URL until the worker is finished.
+\begin{terminal}
+const source = new Blob([workerSource], { type: "text/javascript" });
+const url = URL.createObjectURL(source);
+const worker = new Worker(url);
+worker.onmessage = ({ data }) => {
+    if (data.error) {
+        console.error(data.id, data.error.code, data.error.offset);
+        return;
+    }
+    console.log(data.id, data.value);
+};
+worker.postMessage({ id: 1, file });
+worker.postMessage({
+    id: 2, file, selection: { segment: 1, attachment: 2 },
+});
+function shutdown() {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+}
+\end{terminal}
+Call \code{shutdown()} after the responses arrive. The example requests are independent. Responses can
+arrive in a different order.
+
+\subsection{ES module worker}
+Bundle \code{examples/worker.js} with \code{nfx-web}. Send
+\code{wasmBytes} and an ID in the first message. A failed initial load
+can be retried. A running instance refuses a replacement binary.
+The embedded worker always uses its own bytes. An ID-only message on
+a ready reader returns the package and schema versions.
+
+Send \code{records} for detached decoding. Send \code{file} to inspect
+or add \code{selection} for one attachment. Set \code{maxBytes} at
+the message root for detached decoding and inspection, and within
+\code{selection} when reading a sensor. To retain the same file
+between messages, use the module factory and your own worker state.
+Browser policies may restrict WASM, Blob workers or module workers
+from local files. The standalone inspector runs directly from disk.
+
+\clearpage
+\section{Handle errors and limits}
+\subsection{Public diagnostics}
+The factory, inspection and selection return promises. A failure rejects
+the promise. Detached decoding throws synchronously. Catch
+\code{NfxError} and branch on \code{code}. Worker messages carry a
+plain error object with the same fields. Messages are explanatory.
+\begin{tabularx}{\linewidth}{@{}P{.36\linewidth}Y@{}}
+\toprule
+\key{Code} & \key{What to check}\\
+\midrule
+\code{InvalidInput} & Selector type, byte view, options or budget.\\
+\code{InvalidModule} & Matching binary, valid WASM and host policy.\\
+\code{IOError} & File availability, inaccessible metadata or short
+range read. Select the source again if it changed.\\
+\code{ResourceLimit} & Requested byte budget or actual runtime
+capacity. A larger budget cannot extend WASM address space.\\
+\code{MalformedFile} & Length tables, header fields, TRE boundaries
+or overflow pointers and ownership.\\
+\code{UnsupportedFeature} & Format, encryption or layout outside
+the supported structural subset.\\
+\code{MissingSelection} & Both positive selectors and the
+corresponding inventory entry.\\
+\code{AmbiguousSelection} & A single occurrence and only one leading
+payload.\\
+\code{InvalidPayload} & Field values, numeric syntax, required modules,
+sample counts, lengths or trailing data.\\
+\code{InvalidContinuation} & Orphan, missing time series, extra
+module, inconsistent anchor or changed repeated context.\\
+\code{InvalidReference} & Known numeric target in the first record,
+with valid group and sample indices.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Localize a failure}
+Check \code{scope}, \code{field}, \code{segment}, \code{attachment},
+\code{record}, \code{offsetKind} and \code{offset}. Unavailable
+locations are null. A semantic field failure normally identifies its
+first byte, while a short input identifies the first unavailable byte.
+A failed selection never returns a partial sensor.
+
+\callout{Known scanner exception}{Appendix Z 2.3, Table Z.5.1-1,
+footnote a (Z-54), requires velocity for moving methods at content
+level 4 and above. NFX also accepts level-8 Pushbroom and Whiskbroom
+without module 10. Such files still need dynamic data. This deliberate
+compatibility exception does not assert strict conformance.}
+
+\clearpage
+\section{Build and package without a service}
+\subsection{Build prerequisites}
+Use Node 22 or newer, Python 3.10 or newer and WASI SDK 25.0. Set
+\code{WASI_SDK_PATH} to the SDK root. Run commands from the NFX
+checkout root. The C++17 metadata library is independent of the native
+pixel reader and its codec dependencies. No MATLAB license or browser
+plugin is required.
+
+\begin{terminal}
+node web/build.js
+node --test web/tests/*.test.js
+python -B web/package_reader.py
+\end{terminal}
+The build compiles a WASM reactor without host imports. It generates
+the ES entry point, declarations, standalone scripts and demonstration
+under \code{web/dist}. The package command repeats the build, exports
+synthetic fixtures and tests the runtime in an isolated consumer.
+Set \code{TSC_JS} to the absolute path of TypeScript's \code{bin/tsc}
+to include a consumer declaration check. TypeScript 5.9.3 is the
+reference version.
+
+\subsection{Artifacts}
+\begin{tabularx}{\linewidth}{@{}P{.37\linewidth}Y@{}}
+\toprule
+\key{Path within the kit} & \key{Purpose}\\
+\midrule
+\code{package/index.js} and \code{package/index.d.ts} & Supported
+ES entry point and worker-compatible TypeScript declarations.\\
+\code{package/nfx.wasm} & Matching bytes for the factory.\\
+\code{package/nfx.js} & Classic global factory with embedded bytes.\\
+\code{package/nfx.worker.js} & Complete standalone worker.\\
+\code{package/inspect.html} & Single-file offline example.\\
+\code{fixtures/} and \code{verify.mjs} & Nine detached cases, seven
+small selections and a 30,000-post scanner control.\\
+\code{SHA256SUMS} & Digests for checking copies of the kit contents.\\
+\bottomrule
+\end{tabularx}
+
+The versioned ZIP and local npm archive are written under
+\code{output/nfx-web}. Extract the ZIP and run \code{node verify.mjs}
+from its root. Keep the project license and runtime notices with
+redistributed copies. The package command does not publish to a registry.
+The build and verification use local tools and local input bytes.
+
+\clearpage
+\section{Requirements and acceptance tests}
+\lead{These checks cover the schema 1 metadata reader. Each is
+independent of the pixel decoders and sensor model admission.}
+
+\req{WEB-01}{Bounded metadata inspection}
+The reader shall index direct TRE envelopes and file segments using
+exact range arithmetic, skip pixel bodies and preserve unrelated tags.
+It shall validate overflow owner, area and item before joining records.
+\evidence{\code{index.test.js} checks traced reads, compressed layouts,
+large offsets, padded identifiers, conflicting owners and truncations.}
+
+\req{WEB-02}{Explicit selection}
+The reader shall select one logical attachment on one image by
+one-based indices. A budget shall be local to one operation.
+\evidence{\code{selection.test.js} checks exact and short budgets,
+concurrent calls, independent instances and mutated inventories.}
+
+\req{WEB-03}{Structural sensor decoding}
+The reader shall preserve all public fields, typed group rows, unknowns
+and empty values. It shall reject invalid field lengths, encodings,
+module prerequisites and conflicting repeated context.
+\evidence{\code{sensor.test.js} covers fifteen modules, all eligible
+dynamic field types, every truncation of a complete leader and a
+continuation, and both sides of uncertainty references.}
+
+\req{WEB-04}{Auditable consolidation}
+The reader shall merge time groups by type in original order and
+provide physical and logical locations. It shall preserve unknown paths
+and original and resolved uncertainty references.
+\evidence{\code{contract.test.js}, \code{scale.test.js} and
+\code{corpus.js} check hand-authored output, duplicate posts, six
+sequences across twelve records and independent wire values.}
+
+\req{WEB-05}{Offline delivery}
+The reader shall load from bytes, work in a worker without a network
+request, and report structured diagnostics without sharing mutable
+decoded objects across calls.
+\evidence{\code{runtime.test.js}, \code{package.js}, \code{verify.mjs}
+and \code{browsers.js} check isolated packaging, version matching,
+error recovery, structured cloning and all three distribution forms.}
+
+\callout{Boundaries}{Schema 1 covers direct SENSRB records. Nested
+wrappers, sensor fitting, image decoding, writing and validation of
+unrelated file contents remain outside this API.}
+
+\clearpage
+\section{Reproduce the verification}
+\subsection{Shared parser and independent references}
+Build the standalone metadata library with CMake 3.20 or newer.
+The final argument below is the replay executable. Adjust its path
+for single-configuration generators and non-Windows platforms.
+\begin{terminal}
+cmake -S native/metadata -B artifacts/metadata
+cmake --build artifacts/metadata --config Release
+ctest --test-dir artifacts/metadata -C Release --output-on-failure
+node web/tests/differential.js artifacts/metadata/Release/metadata_replay.exe
+node web/tests/endurance.js 500
+\end{terminal}
+The native and WASM builds share the parser. Their comparison tests
+toolchain and binding differences. Independent expected values come
+from authored bytes, externally produced files and frozen MATLAB
+readers. Run \code{node web/tests/export.js} and follow the capture
+steps in \code{web/README.md}. Compare both \code{20be5fad} and
+\code{c1ce962}. The earlier reference rejects some early boundaries
+and numeric spellings accepted by M11. Never replace its expected
+failures with the later behavior.
+
+\subsection{Coverage and endurance}
+Build \code{web/dist} first. In PowerShell, run
+\code{web/tests/coverage.ps1} with Visual Studio 2022 Code Coverage
+and CMake available. It runs the native tests and deterministic replay,
+merges instrumented lines in \code{native/metadata/src} and
+\code{native/metadata/include}, then measures the generated ES entry
+point using Node. Reports stay in \code{web/coverage}. Use
+\code{-DNFX_METADATA_SANITIZE=ON} in a separate build to repeat the
+native checks with AddressSanitizer.
+
+Coverage excludes the SDK, browser engine, WASM-only glue, example
+workers and test drivers. Executing a line cannot establish coverage of
+every condition. The endurance harness checks values on repeated
+successes, forces malformed input, then decodes a valid record again.
+It compares WASM linear memory after warm-up and at completion.
+It does not measure the browser's total memory use.
+
+\subsection{Browser acceptance}
+With the development packages in \code{web/package.json}, matching
+Playwright Firefox, Chrome and Edge installed, run
+\code{node web/tests/browsers.js}. Require correct selections in the
+local HTML and both worker forms, explicit error recovery, all six
+5,000-post vectors and no external requests. The ES test uses a locally
+fulfilled application origin. Only synthetic data is packaged.
+
+With the final M11 suite present, check the packaged worker on 27 local
+products and three synthetic files. This compares all 18 selections to
+the ES build and checks cold selection budgets. See \code{web/README.md}
+for the suite path.
+\begin{terminal}
+node web/tests/browsers.js --m11 path/to/extracted-kit
+\end{terminal}
+\end{document}

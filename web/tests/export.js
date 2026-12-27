@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { ascii, cases, multiple, overflowFile } from "./fixtures.js";
+import { scanner } from "./scale.js";
 
 const out = new URL("./data/", import.meta.url);
 await mkdir(out, { recursive: true });
@@ -27,4 +28,5 @@ await writeFile(new URL("overflow.json", out), JSON.stringify({
         { segment: 2, attachments: ["complete", "minimal"] },
     ],
 }, null, 2) + "\n");
-console.log("Exported " + cases.length + " detached cases and two NITF files to " + out);
+await writeFile(new URL("scanner.ntf", out), ascii(scanner().file));
+console.log("Exported " + cases.length + " detached cases and three NITF files to " + out);

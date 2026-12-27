@@ -30,10 +30,22 @@ support. MIE collections can use the documented C8 configuration.
 Run its tests with `runTests(OpenJPEG=encoder, OpenJPEGMex=true)` after building
 the MEX, or omit `OpenJPEGMex` to test the basic executable setup.
 
+## Offline browser metadata
+
+[NFX Web](web/README.md) is a separately versioned JavaScript and
+WebAssembly package for metadata-only access to NITF 2.1 files. It
+indexes segment and TRE ranges, follows TRE overflow and decodes
+selected image SENSRB attachments across physical records. It uses
+bounded Blob slices and skips pixels. See the [integration guide](web/USAGE.md)
+and [TypeScript declarations](web/index.d.ts). Run
+`python web/package_reader.py` with the documented local toolchain
+to build an offline kit with an inspector, worker, module, tests and
+synthetic files. The MATLAB toolbox has no web runtime dependency.
+
 ## Technical manuals
 
 Run `python manuals/build.py` from the checkout root with Python 3.10+
-and pdfLaTeX on PATH. It builds seven local PDFs in `output/pdf/`.
+and pdfLaTeX on PATH. It builds eight local PDFs in `output/pdf/`.
 The authored LaTeX and build tools are versioned. Review PDFs, test
 reports and reference data stay local.
 
@@ -46,6 +58,7 @@ reports and reference data stay local.
 | Verify the MATLAB API and fallback | [MATLAB test plan](manuals/NFX-MATLAB-Test-Plan.tex) |
 | Verify the C++ reader and gateway | [Native test plan](manuals/NFX-Native-Test-Plan.tex) |
 | Reproduce and interpret the measurements | [Unit test coverage](manuals/NFX-Coverage.tex) |
+| Integrate and qualify the offline metadata reader | [NFX Web](manuals/NFX-Web.tex) |
 
 The standard build needs no test reports. To include measured results,
 follow the coverage volume and run `python manuals/build.py --coverage`

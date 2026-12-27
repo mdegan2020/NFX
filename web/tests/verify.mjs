@@ -58,4 +58,22 @@ for (const name of ["multiple", "overflow"]) {
         }
     }
 }
-console.log("NFX Web", reader.version, "passed 9 detached cases and", total, "file selections.");
+const file = new Blob([read("fixtures/scanner.ntf")]);
+const inventory = await reader.inspectNitf(file);
+assert.deepEqual(inventory.images[0].sensrb.map(x => x.records.length), [12, 1]);
+const scanner = await reader.readSensrb(file, { segment: 1, attachment: 1, maxBytes: 676559 });
+assert.equal(scanner.audit.bytesRead, 676559);
+assert.equal(scanner.audit.records.length, 12);
+const types = ["06a", "06b", "06c", "07b", "07c", "07d"];
+const groups = scanner.sensor.time_stamped_data;
+assert.deepEqual(groups.map(g => g.time_stamp_type), types);
+for (const [k, g] of groups.entries()) {
+    assert.equal(g.time_stamp_time.length, 5000);
+    assert.equal(g.time_stamp_value.numeric.length, 5000);
+    for (let j = 0; j < 5000; ++j) {
+        assert.equal(g.time_stamp_time[j], 1 + Math.floor(j / 2));
+        assert.equal(g.time_stamp_value.numeric[j], k === 2 ? 1000 + j : (j + k) % 70);
+    }
+}
+console.log("NFX Web", reader.version, "passed 9 detached cases,", total,
+    "small file selections and a 30,000-post scanner test.");

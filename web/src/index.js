@@ -169,9 +169,8 @@ function decode(w, records, maxBytes) {
         check(isBytes(view), "Each record must be a Uint8Array payload");
         const where = { scope: "sensrb", offsetKind: "payload", offset: 0, record: i + 1 };
         const n = byteLength.call(view);
-        if (!n || n > 99985) {
-            throw new NfxError("InvalidPayload", "Invalid SENSRB payload length", where);
-        }
+        if (!n) throw new NfxError("InvalidPayload", "Truncated field", { ...where, field: "general_data" });
+        if (n > 99985) throw new NfxError("InvalidPayload", "Payload too large", { ...where, field: "cel" });
         total += n;
         if (total > maxBytes || total + 4 * count > 0xffffffff) {
             throw new NfxError("ResourceLimit", "Payload exceeds budget or WASM address space", where);

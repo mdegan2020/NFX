@@ -1,4 +1,4 @@
-"""Build the seven NFX review volumes with pdfLaTeX and Python 3.10+."""
+"""Build the eight NFX review volumes with pdfLaTeX and Python 3.10+."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ VOLUMES = (
     "NFX-MATLAB-Test-Plan",
     "NFX-Native-Test-Plan",
     "NFX-Coverage",
+    "NFX-Web",
 )
 SPECIAL = {
     "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
@@ -560,10 +561,15 @@ def main() -> None:
                         help="Read both local product Cobertura reports")
     parser.add_argument("--source-coverage", type=Path, metavar="FOLDER",
                         help="Add a comparable no-MEX MATLAB report and execution record")
+    parser.add_argument("--web-only", action="store_true",
+                        help="Build just the separately versioned browser guide")
     args = parser.parse_args()
     if args.source_coverage is not None and not args.coverage:
         parser.error("--source-coverage requires --coverage")
-    check_traces()
+    if args.web_only and args.coverage:
+        parser.error("--web-only uses a separate test procedure from --coverage")
+    if not args.web_only:
+        check_traces()
     engine = shutil.which("pdflatex")
     if not engine:
         parser.error("Put pdflatex on PATH first.")
@@ -572,16 +578,20 @@ def main() -> None:
     WORK.mkdir(parents=True, exist_ok=True)
     WORK = Path(tempfile.mkdtemp(prefix="review-", dir=WORK))
     print(f"Build directory: {WORK}")
-    for name in (f"{v}.tex" for v in VOLUMES):
+    volumes = ("NFX-Web",) if args.web_only else VOLUMES
+    for name in (f"{v}.tex" for v in volumes):
         shutil.copyfile(HERE / name, WORK / name)
     shutil.copyfile(HERE / "nfxmanual.sty", WORK / "nfxmanual.sty")
     save("nfxbuild.tex", [r"\renewcommand{\NFXrevision}{" + escape(revision()) + "}"])
-    catalog()
+    web = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))
+    save("nfxwebversion.tex", [r"\newcommand{\WebVersion}{" + escape(web["version"]) + "}"])
+    if not args.web_only:
+        catalog()
     if args.coverage:
         measurement()
         if args.source_coverage is not None:
             source_measurement(args.source_coverage)
-    built = [build(engine, "MiKTeX" in version, name) for name in VOLUMES]
+    built = [build(engine, "MiKTeX" in version, name) for name in volumes]
     PDF.mkdir(parents=True, exist_ok=True)
     for file in built:
         os.replace(file, PDF / file.name)

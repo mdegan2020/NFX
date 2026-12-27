@@ -330,7 +330,7 @@ through the local distribution manager before an offline build.
 python manuals/build.py
 python manuals/build.py --coverage
 \end{terminal}
-The first command builds all seven volumes without requiring coverage
+The first command builds all eight volumes without requiring coverage
 reports. The second incorporates the measured MATLAB and native Cobertura
 inputs from \code{coverage/nfx/cobertura.xml} and
 \code{coverage/native/cobertura.xml}. See the coverage manual for how
@@ -338,7 +338,9 @@ to produce the two files at the intended checkout. To include test
 counts, use \code{runManualCoverage} from MATLAB with the root and
 \code{manuals} on its path. Use \code{--source-coverage FOLDER}
 with \code{--coverage} for a second, verified source-only selection.
-The coverage volume describes the two-checkout procedure.
+The coverage volume describes the two-checkout procedure. For the
+separately versioned JS and WebAssembly reader, see volume 8 for its
+SDK, local package build and independent coverage procedure.
 
 The Python build checks requirement IDs against both plans, checks
 the named test sources and inventories the MATLAB package. Run
@@ -346,7 +348,7 @@ the named test sources and inventories the MATLAB package. Run
 The Python commands do not launch MATLAB or fetch a corpus.
 
 \subsection{Inspect the results}
-Open the seven PDFs under \code{output/pdf}. Check the revision, table
+Open the eight PDFs under \code{output/pdf}. Check the revision, table
 of contents, page links, headings, wrapped examples and coverage input
 dates. A failed build leaves diagnostics under \code{artifacts/manuals}.
 Run \code{git status --short} to confirm that generated files remain

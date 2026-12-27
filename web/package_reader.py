@@ -27,7 +27,7 @@ def read_json(path):
 def fixtures():
     # Never archive the test output directory. It may contain private
     # observations, MATLAB captures and unrelated local files.
-    names = ["multiple.ntf", "multiple.json", "overflow.ntf", "overflow.json"]
+    names = ["multiple.ntf", "multiple.json", "overflow.ntf", "overflow.json", "scanner.ntf"]
     for case in CASES:
         doc = read_json(DATA / (case + ".json"))
         assert doc["name"] == case
@@ -60,7 +60,7 @@ def main():
     files.update(fixtures())
     files[name + ".tgz"] = archive
     guide = (ROOT / "HANDOFF.md").read_text(encoding="utf-8")
-    for path in ["package/inspect.html", "fixtures/overflow.ntf", "package/README.md",
+    for path in ["package/inspect.html", "fixtures/overflow.ntf", "fixtures/scanner.ntf", "package/README.md",
                  "package/CONTRACT.md"]:
         guide = guide.replace(f"`{path}`", f"[`{path}`]({path})")
     files["README.md"] = guide.encode("utf-8")

@@ -12,10 +12,56 @@ const manifest = resolve(process.argv[2]);
 const list = JSON.parse(readFileSync(manifest, "utf8")).files;
 const reader = await createNfxMetadata({ wasmBytes: readFileSync(new URL("../dist/nfx.wasm", import.meta.url)) });
 let files = 0, images = 0, bytes = 0, sourceBytes = 0;
-let sensors = 0, records = 0, posts = 0;
+let sensors = 0, records = 0, posts = 0, controls = 0;
 const decode = process.argv.includes("--decode");
+const independent = process.argv.includes("--m11");
+const widths = { "06a": 11, "06b": 12, "06c": 11, "07b": 10, "07c": 9, "07d": 10 };
+let scanner, minimal;
+
+function verifyPosts(payloads, audit, sequences, name) {
+    const series = new Map();
+    // Read each wire run independently using only the module 12 kind
+    // and file location, with fixed Appendix Z widths for the M11 controls.
+    for (const run of audit.groups.filter(g => g.module === 12)) {
+        const raw = Buffer.from(payloads[run.physicalRecord - 1]);
+        const type = raw.toString("ascii", run.offset - 7, run.offset - 4);
+        const count = Number(raw.toString("ascii", run.offset - 4, run.offset));
+        const width = widths[type];
+        assert.ok(width, "Expected an M11 scanner field in " + name);
+        assert.equal(count, run.count);
+        assert.equal(run.stride, 12 + width);
+        if (!series.has(type)) series.set(type, { times: [], values: [] });
+        const { times, values } = series.get(type);
+        let at = run.offset;
+        for (let i = 0; i < count; ++i) {
+            times.push(Number(raw.toString("ascii", at, at + 12)));
+            at += 12;
+            values.push(Number(raw.toString("ascii", at, at + width)));
+            at += width;
+        }
+    }
+    assert.deepEqual(sequences.map(x => x.time_stamp_type), [...series.keys()]);
+    for (const s of sequences) {
+        const { times, values } = series.get(s.time_stamp_type);
+        assert.deepEqual(s.time_stamp_time, times);
+        assert.deepEqual(s.time_stamp_value.numeric, values);
+    }
+    if (name.startsWith("minimal-")) {
+        assert.equal(series.size, 1);
+        assert.equal(sequences[0].time_stamp_time.length, 5000);
+        minimal ??= sequences;
+        assert.deepEqual(sequences, minimal);
+    } else if (name.startsWith("latitude-")) {
+        assert.equal(series.size, 0);
+    } else {
+        assert.deepEqual([...series.keys()], Object.keys(widths));
+        assert.ok(sequences.every(s => s.time_stamp_time.length === 5000));
+        scanner ??= sequences;
+        assert.deepEqual(sequences, scanner);
+    }
+}
 for (const item of list) {
-    if (item.expect === "reject") continue;
+    if (item.expect === "reject" && !independent) continue;
     const fd = await open(resolve(dirname(manifest), item.file), "r");
     try {
         const ranges = [];
@@ -32,6 +78,11 @@ for (const item of list) {
                 };
             },
         };
+        if (item.expect === "reject") {
+            await checkControl(item.file, source, ranges);
+            controls++;
+            continue;
+        }
         const info = await reader.inspectNitf(source);
         const skipped = (start, length) => {
             assert.ok(ranges.every(([a, b]) => b <= start || a >= start + length),
@@ -71,6 +122,7 @@ for (const item of list) {
                         payloads.push(new Uint8Array(data));
                     }
                     const { sensor, audit } = reader.decodeSensrb(payloads);
+                    if (independent) verifyPosts(payloads, audit, sensor.time_stamped_data, item.file);
                     const selected = await reader.readSensrb(source, {
                         segment: image.index, attachment: group.attachment,
                     });
@@ -118,3 +170,41 @@ for (const item of list) {
 assert.ok(files > 0);
 console.log({ files, images, bytes, sourceBytes });
 if (decode) console.log({ sensors, records, posts });
+if (independent) {
+    if (list.some(item => item.expect === "reject")) {
+        assert.equal(controls, 14);
+        console.log(controls, "full-reader controls checked under the metadata contract");
+    }
+    assert.deepEqual({ files, images, sensors, records, posts },
+        { files: 27, images: 55, sensors: 9, records: 47, posts: 160000 });
+}
+
+// These controls target a full-file reader. The web reader can inspect
+// a structurally intact directory even when other content is unsupported.
+async function checkControl(name, source, ranges) {
+    if (["U_0002A.NTF", "U_0006A.NTF", "U_1050A.NTF", "U_4017A.NTF", "valid_udid.ntf"].includes(name)) {
+        await assert.rejects(reader.inspectNitf(source), { code: "UnsupportedFeature", field: "FHDR" });
+        return;
+    }
+    if (name === "rgb.ntf") {
+        await assert.rejects(reader.inspectNitf(source), { code: "MalformedFile", field: "IXSHDL" });
+        return;
+    }
+    const info = await reader.inspectNitf(source);
+    if (name === "SENSRB_TRE.ntf") {
+        assert.equal(info.images[0].sensrb.length, 1);
+        await assert.rejects(reader.readSensrb(source, { segment: 1, attachment: 1 }), {
+            code: "InvalidPayload", field: "sensor", offset: 858, record: 1,
+        });
+    } else {
+        const counts = {
+            "i_3034c.ntf": 1, "i_3034f.ntf": 1, "sar_sicd.ntf": 1,
+            "test_jp2_ecw33.ntf": 1, "two_images_jp2.ntf": 2,
+            "two_images_jpeg.ntf": 2, "i_6130a_truncated.ntf": 1,
+        };
+        assert.equal(info.images.length, counts[name], name);
+        assert.ok(info.images.every(image => image.sensrb.length === 0));
+    }
+    for (const image of info.images)
+        assert.ok(ranges.every(([a, b]) => b <= image.dataOffset || a >= image.dataOffset + image.dataLength));
+}
