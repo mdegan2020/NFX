@@ -2,16 +2,23 @@ function source = prepareReaderWorkload(folder, options)
     %prepareReaderWorkload - Prepare outside all measurement boundaries
     if strlength(options.Corpus) > 0
         manifest = jsondecode(fileread(options.Corpus));
-        assert(isequal(manifest.version, 1), 'Expected a v1 reader corpus.');
+        assert(ismember(manifest.version, [1 2]), 'Expected a v1 or v2 reader corpus.');
         ref = manifest.files(options.FileIndex);
+        if iscell(ref), ref = ref{1}; end
+        assert(~isfield(ref, 'expect') || ~strcmp(ref.expect, 'reject'), ...
+            'benchmark:Rejected', 'Choose a positive corpus case for timing.');
         source.path = fullfile(fileparts(options.Corpus), ref.file);
         assert(strcmp(readerDigest(source.path), ref.sha256), ...
             'benchmark:File', 'Input digest mismatch.');
         images = ref.images;
-        source.hashes = {images.pixels};
-        source.classes = {images.pixelClass};
-        source.shape = [[images.rows]' [images.columns]' [images.bands]' [images.frames]'];
-        source.profiles = {images.profile};
+        if ~iscell(images), images = num2cell(images); end
+        images = reshape(images, 1, []);
+        source.hashes = cellfun(@(s) s.pixels, images, UniformOutput=false);
+        source.classes = cellfun(@(s) s.pixelClass, images, UniformOutput=false);
+        dims = cellfun(@(s) [s.rows s.columns s.bands s.frames], ...
+            images, UniformOutput=false);
+        source.shape = vertcat(dims{:});
+        source.profiles = cellfun(@(s) s.profile, images, UniformOutput=false);
     else
         source.path = fullfile(folder, 'benchmark.ntf');
         source.hashes = cell(1, options.Segments);

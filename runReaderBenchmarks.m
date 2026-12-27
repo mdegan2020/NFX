@@ -6,6 +6,10 @@ function [report, measurements] = runReaderBenchmarks(options)
     %   generates one reproducible workload and compares warmed timings.
     %   Specify OpenJPEG=EXE for command-line fixture generation without MEX.
     %   Use Corpus=MANIFEST and FileIndex=N for independently prepared data.
+    %   Regions=[image firstRow lastRow firstColumn lastColumn reduction]
+    %   adds a timed deferred readRegion call per row. Set Modes="region"
+    %   to time only those calls. Coordinates are one-based and inclusive.
+    %   Use compareReaderBenchmarks to compare two reports.
     %   [REPORT, MEASUREMENTS] also returns the raw TimeExperiment results.
     %
     %   Setup, sample checks and reporting are outside measurement boundaries.
@@ -24,6 +28,9 @@ function [report, measurements] = runReaderBenchmarks(options)
             mustBeMember(options.Backends, ["auto" "matlab" "native" "mex"])} = "auto"
         options.Threads (1,:) double {mustBeNonempty, mustBeInteger, mustBePositive} = 4
         options.Samples (1,1) double {mustBeInteger, mustBePositive} = 5
+        options.Modes (1,:) string {mustBeNonempty, mustBeMember(options.Modes, ...
+            ["metadata" "first" "all" "region"])} = ["metadata" "first" "all" "region"]
+        options.Regions (:,6) double {mustBeNonnegative, mustBeInteger} = zeros(0,6)
     end
     root = fileparts(mfilename('fullpath'));
     previous = path;
@@ -35,24 +42,51 @@ function [report, measurements] = runReaderBenchmarks(options)
     cleanup = onCleanup(@() fixture.teardown());
     source = prepareReaderWorkload(fixture.Folder, options);
     jobs = struct;
-    jobs.metadata = makeJob(source, "metadata", "auto", 1);
+    if any(options.Modes == "metadata")
+        jobs.metadata = makeJob(source, "metadata", "auto", 1);
+    end
+    regions = unique(options.Regions, 'rows', 'stable');
+    if any(options.Modes == "region") && ~isempty(regions)
+        [file, ok, s] = nfx.File.read(source.path);
+        assert(ok, 'benchmark:Metadata', '%s', s.message);
+        for r = 1:size(regions,1)
+            refs(r) = regionReference(source, file, regions(r,:), fixture.Folder); %#ok<AGROW>
+        end
+    else
+        regions = zeros(0,6);
+    end
     for backend = unique(options.Backends, 'stable')
         threads = unique(options.Threads, 'stable');
         if backend == "matlab", threads = 1; end
         for n = threads
             for mode = ["first" "all"]
-                if mode == "first" && isscalar(source.hashes), continue; end
+                if ~any(options.Modes == mode), continue; end
+                if mode == "first" && isscalar(source.hashes) && ...
+                        any(options.Modes == "all"), continue; end
                 key = sprintf('%s_%s_%d', mode, backend, n);
                 jobs.(key) = makeJob(source, mode, backend, n);
+            end
+            for r = 1:size(regions, 1)
+                key = sprintf('region%d_%s_%d', r, backend, n);
+                job = makeJob(source, "region", backend, n);
+                job.image = refs(r).image;
+                job.region = regions(r,:);
+                job.regionHash = refs(r).hash;
+                job.outputShape = refs(r).shape;
+                job.loaded(job.region(1)) = true;
+                job.arguments(end+(1:6)) = {'Rows', job.region(2:3), ...
+                    'Columns', job.region(4:5), 'Reduction', job.region(6)};
+                jobs.(key) = job;
             end
         end
     end
     names = fieldnames(jobs);
+    assert(~isempty(names), 'benchmark:Jobs', 'Select at least one benchmark case.');
     experiment = matlab.perftest.TimeExperiment.withFixedSampleSize( ...
         options.Samples, NumWarmups=1);
     for k = 1:numel(names)
         job = jobs.(names{k});
-        [first, cpu, peak] = initialRead(job);
+        [first, cpu, peak, decoder, staged] = initialRead(job);
         parameter = matlab.unittest.parameters.Parameter.fromData( ...
             'job', struct(names{k}, job));
         suite = matlab.unittest.TestSuite.fromClass(?ReaderPerformanceTest, ...
@@ -63,7 +97,7 @@ function [report, measurements] = runReaderBenchmarks(options)
         measurements(k) = result; %#ok<AGROW>
         elapsed = sort(result.Samples.MeasuredTime);
         host = string(result.Samples.Host(1));
-        rows(k) = summarize(job, elapsed, first, cpu, peak, host); %#ok<AGROW>
+        rows(k) = summarize(job, elapsed, first, cpu, peak, host, decoder, staged); %#ok<AGROW>
     end
     report = struct2table(rows);
 end
@@ -74,6 +108,7 @@ function job = makeJob(source, mode, backend, threads)
     job.backend = backend;
     job.threads = threads;
     job.loaded = false(size(source.hashes));
+    job.region = zeros(1, 6);
     job.arguments = {'Backend', char(backend), 'Threads', threads};
     if backend == "mex"
         job.arguments = {'Backend', 'matlab', ...
@@ -88,12 +123,16 @@ function job = makeJob(source, mode, backend, threads)
     end
 end
 
-function [elapsed, cpu, peak] = initialRead(job)
+function [elapsed, cpu, peak, decoder, staged] = initialRead(job)
     args = job.arguments;
     path = job.path;
     startCPU = cputime;
     start = tic;
-    [file, ok, status] = nfx.File.read(path, args{:});
+    if job.mode == "region"
+        [file, ok, status] = job.image.readRegion(args{:});
+    else
+        [file, ok, status] = nfx.File.read(path, args{:});
+    end
     elapsed = toc(start);
     cpu = cputime - startCPU;
     peak = NaN;
@@ -104,35 +143,31 @@ function [elapsed, cpu, peak] = initialRead(job)
     end
     assert(ok, 'benchmark:Read', '%s', status.message);
     ReaderPerformanceTest.checkResult(job, file);
+    [decoder, staged] = ReaderPerformanceTest.decoder(job, file);
 end
 
-function row = summarize(job, elapsed, first, cpu, peak, host)
+function row = summarize(job, elapsed, first, cpu, peak, host, decoder, staged)
     selected = job.loaded;
     samples = prod(job.shape(selected, :), 2);
     bytes = 1 + strcmp(job.classes(selected), 'uint16');
     stored = sum(job.bytes(selected));
-    staged = 0;
-    decoder = "metadata";
-    wavelets = ismember(job.profiles, {'NPJE', 'EPJE'});
-    resolved = repmat("matlab", size(selected));
-    if job.backend == "native" || ...
-            (job.backend == "auto" && nfx.internal.hasNativeReader())
-        resolved(~wavelets) = "native";
-    end
-    wavelet = string(nfx.internal.waveletBackend(job.backend));
-    resolved(wavelets) = wavelet;
-    if wavelet == "matlab"
-        staged = sum(job.bytes(selected & wavelets));
-    end
-    if any(selected)
-        decoder = strjoin(unique(resolved(selected), 'stable'), '+');
+    if job.mode == "region"
+        samples = prod(job.outputShape);
+        % A selected subset is reassembled and may omit untouched packets.
+        % Neither original stream length nor tile area measures actual I/O.
+        stored = NaN;
+        if staged > 0, staged = NaN; end
     end
     profiles = string(job.profiles);
-    if any(selected), profiles = profiles(selected); end
+    firstImage = 1;
+    if any(selected)
+        profiles = profiles(selected);
+        firstImage = find(selected, 1);
+    end
     seconds = median(elapsed);
     row = struct('Mode', job.mode, 'Backend', job.backend, 'Threads', job.threads, ...
         'Profile', strjoin(unique(profiles, 'stable'), '+'), ...
-        'Rows', job.shape(1, 1), 'Columns', job.shape(1, 2), ...
+        'Rows', job.shape(firstImage, 1), 'Columns', job.shape(firstImage, 2), ...
         'Segments', numel(selected), 'Samples', numel(elapsed), ...
         'First_s', first, 'FirstCPU_s', cpu, 'ProcessPeak_MiB', peak / 2^20, ...
         'Median_s', seconds, 'P95_s', elapsed(ceil(0.95 * numel(elapsed))), ...
@@ -141,5 +176,8 @@ function row = summarize(job, elapsed, first, cpu, peak, host)
         'Stored_MB_s', stored / seconds / 1e6, ...
         'Decoded_MB_s', sum(samples .* bytes(:)) / seconds / 1e6, ...
         'Staged_MB', staged / 1e6, 'Digest', string(job.digest), ...
-        'MATLAB', string(version), 'Machine', host, 'EffectiveBackend', decoder);
+        'MATLAB', string(version), 'Machine', host, 'EffectiveBackend', decoder, ...
+        'Image', job.region(1), 'FirstRow', job.region(2), 'LastRow', job.region(3), ...
+        'FirstColumn', job.region(4), 'LastColumn', job.region(5), ...
+        'Reduction', job.region(6));
 end

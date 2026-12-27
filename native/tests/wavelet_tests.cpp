@@ -103,6 +103,8 @@ void test() {
     auto a = encode(37, 2051, 3, 8, false);
     auto b = encode(1027, 47, 1, 16, true);
     auto c = encode(32, 32, 1, 8, false);
+    for (std::size_t n = 0; n < c.size(); ++n)
+        fails(0, [&] { plan_wavelet({c.data(), n}, 1024); });
     std::array<WaveletJob, 3> jobs{};
     jobs[0].input = {a.data(), a.size()};
     jobs[1].input = {b.data(), b.size()};
@@ -141,6 +143,20 @@ void test() {
         std::vector<std::uint16_t> expected(full.samples());
         WaveletJob reference{bytes, shape, {expected.data(), full.bytes()}, all};
         decode_wavelets(&reference, 1, full.samples(), 1);
+        for (std::size_t k = 0; k < 12; ++k) {
+            const auto y = (k * 23 + 1) % full.rows, x = (k * 641 + 31) % full.columns;
+            Region window{y, x, 1 + k * 17 % (full.rows - y),
+                          1 + k * 397 % (full.columns - x), level};
+            const auto crop = window.shape(shape);
+            std::vector<std::uint16_t> dst(crop.samples() + 2, 179);
+            WaveletJob tile{bytes, shape, {dst.data() + 1, crop.bytes()}, window};
+            decode_wavelets(&tile, 1, crop.samples(), 1 + k % 4);
+            expect(dst.front() == 179 && dst.back() == 179);
+            for (std::size_t j = 0; j < crop.samples(); ++j) {
+                const auto at = y + j % crop.rows + (x + j / crop.rows) * full.rows;
+                expect(dst[j + 1] == expected[at]);
+            }
+        }
         Region region{1, 1024 / scale - 1, full.rows - 1, full.columns - 1024 / scale + 1, level};
         const auto sub = region.shape(shape);
         std::vector<std::uint16_t> chip(sub.samples());

@@ -65,6 +65,14 @@ void test(int precision, int bands, int predictor) {
     }
 
     fails([&] { plan_jpeg(input, h, index, shape.samples() - 1); });
+    fails([&] { plan_jpeg(input, h, index, 0); });
+    fails([&] { plan_jpeg(input, h, {nullptr, index.count}, 1000); });
+    auto invalid = h;
+    invalid.block_columns = 65501;
+    fails([&] { plan_jpeg(input, invalid, index, 1000); });
+    invalid = h;
+    invalid.frames = 2;
+    fails([&] { plan_jpeg(input, invalid, index, 1000); });
     fails([&] { plan_jpeg(input, h, {index.data, 3}, 1000); });
     fails([&] { decode_jpeg(input, h, index, 1000, {values.data(), shape.bytes() - 1}); });
     --input.size;
@@ -77,6 +85,13 @@ void test(int precision, int bands, int predictor) {
     fails([&] { plan_jpeg(input, h, index, 1000); });
     directory[3].rows = 9;
     fails([&] { decode_jpeg(input, h, index, 1000, output, 0); });
+    for (std::size_t n = 0; n < length; ++n) {
+        const Bytes prefix{input.data, input.size - length + n};
+        directory[3].length = n;
+        // Zero length is reserved for a completely zeroed omitted entry.
+        fails([&] { plan_jpeg(prefix, h, index, shape.samples()); });
+    }
+    directory[3].length = length;
 
     // Independently supplied M5 mask with opposite corners omitted.
     std::vector<unsigned char> masked(48, 0);
@@ -94,7 +109,40 @@ void test(int precision, int bands, int predictor) {
             ? mask : plane[((r % 9) * 11 + (c % 11)) * bands + b];
         expect(values[i] == expected);
     }
+    bool pads[4]{false, true, false, false};
+    auto flagged = sparse;
+    flagged.has_pad = pads;
+    flagged.fill = 0;
+    // The first sample equals zero. RGB also needs the other two bands.
+    if (bands == 1) {
+        decode_jpeg(data, h, flagged, 1000, output, 3);
+        expect(values[11 * h.rows] == 0);
+    } else {
+        fails([&] { decode_jpeg(data, h, flagged, 1000, output, 3); });
+    }
+    if (precision == 16) {
+        flagged.fill = 65535;
+        fails([&] { decode_jpeg(data, h, flagged, 1000, output, 1); });
+    }
+    decode_jpeg(data, h, sparse, 1000, output, 2);
     // A crop spanning both stored blocks, missing corners and both edges.
+    for (std::size_t i = 0; i < 16; ++i) {
+        const auto row = (11 * i + predictor) % h.rows;
+        const auto col = (7 * i + precision) % h.columns;
+        Region r{row, col, 1 + (i * 131) % (h.rows - row),
+                 1 + (i * 43) % (h.columns - col)};
+        const auto region = plan_jpeg(data, h, sparse, 1000, r);
+        std::vector<T> buffer(region.samples() + 2, T{91});
+        Output dst{buffer.data() + 1, region.bytes()};
+        decode_jpeg(data, h, sparse, region.samples(), dst, 1 + i % 4, r);
+        expect(buffer.front() == T{91} && buffer.back() == T{91});
+        for (std::size_t j = 0; j < region.samples(); ++j) {
+            const auto y = r.row + j % r.rows;
+            const auto x = r.column + j / r.rows % r.columns;
+            const auto b = j / (r.rows * r.columns);
+            expect(buffer[j + 1] == values[y + h.rows * (x + h.columns * b)]);
+        }
+    }
     Region area{7, 10, 8, 9};
     auto sub = plan_jpeg(data, h, sparse, 8 * 9 * h.bands, area);
     expect(sub.rows == 8 && sub.columns == 9 && sub.bands == h.bands);
@@ -110,8 +158,8 @@ void test(int precision, int bands, int predictor) {
     fails([&] { plan_jpeg(data, h, sparse, 1000, {0, 0, 1, 1, 1}); });
     fails([&] { plan_jpeg(data, h, sparse, 1000, {1, 1, 1, ~std::size_t{0}}); });
     fails([&] { decode_jpeg(data, h, sparse, 1000, output, 4, area); });
-    bool invalid[] = {true, false, false, false};
-    sparse.has_pad = invalid;
+    bool omittedPad[] = {true, false, false, false};
+    sparse.has_pad = omittedPad;
     fails([&] { plan_jpeg(data, h, sparse, 1000, area); });
     sparse.has_pad = nullptr;
     plan[0].offset = 1;

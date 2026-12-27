@@ -36,6 +36,10 @@ void bounds() {
     fails(ErrorCode::malformed, [&] { bytes.subspan(4, 0); }, 4);
     fails(ErrorCode::malformed, [] { Bytes{nullptr, 1}.subspan(0, 1); });
     Layout h{1, 3, 1, 1, 1, 1, 8, 'B'};
+    fails(ErrorCode::invalid, [&] { plan_nc(bytes, h, 0); });
+    fails(ErrorCode::invalid, [&] { plan_nc({nullptr, 3}, h, 3); });
+    fails(ErrorCode::invalid, [] { Shape{0,1,1,1,8}.samples(); });
+    fails(ErrorCode::unsupported, [] { Shape{1,1,1,1,17}.bytes(); });
     std::uint8_t dst[4]{};
     fails(ErrorCode::limit, [&] { plan_nc(bytes, h, 2); });
     fails(ErrorCode::invalid, [&] { decode_nc(bytes, h, 3, {dst, 2}); });
@@ -73,6 +77,19 @@ void layout(std::size_t bands, std::size_t frames, char mode) {
     Output out{decoded.data(), decoded.size() * sizeof(T)};
     decode_nc(data, h, shape.samples(), out);
     expect(expected == decoded);
+    // No prefix is a complete set of padded blocks. Leave the output and
+    // both guard samples untouched on every failed preflight.
+    std::vector<T> guarded(shape.samples() + 2, T{73});
+    const Output target{guarded.data() + 1, shape.bytes()};
+    for (std::size_t n = 0; n < raw.size(); n += 1 + raw.size() / 128) {
+        fails(ErrorCode::malformed, [&] {
+            decode_nc({raw.data(), n}, h, shape.samples(), target);
+        });
+    }
+    for (auto value : guarded) expect(value == T{73});
+    decode_nc(data, h, shape.samples(), target);
+    expect(guarded.front() == T{73} && guarded.back() == T{73});
+    for (std::size_t i = 0; i < decoded.size(); ++i) expect(guarded[i + 1] == decoded[i]);
     raw.back() = 1;
     fails(ErrorCode::unsupported, [&] { decode_nc(data, h, shape.samples(), out); },
           raw.size() - 114 * sizeof(T));

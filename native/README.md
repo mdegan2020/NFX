@@ -8,6 +8,12 @@ It returns column-major image data. The gateway
 owns MATLAB arrays. Header and TRE interpretation, validation and creation
 of NFX objects stay in MATLAB.
 
+With Visual Studio Code Coverage Tools installed, add `-Coverage` to the
+standalone PowerShell build for a separate instrumented configuration.
+The merged report is `coverage/native/cobertura.xml`. Count unique source
+lines under `native/src` across executables. The XML root also includes
+test and library code. Run `-Sanitize` separately.
+
 For C5 and M5, MATLAB validates the block directory and any mask table.
 Native workers decode separate blocks into disjoint output rectangles.
 The caller participates in the thread budget. The gateway starts no more

@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$CompilerRoot,
     [string]$CMake = '',
-    [switch]$Sanitize
+    [switch]$Sanitize,
+    [switch]$Coverage
 )
 $ErrorActionPreference = 'Stop'
 # MATLAB may inherit a PowerShell Core module path. Use Windows PowerShell's
@@ -18,6 +19,16 @@ if ($CMake -eq '') {
 $CMake = (Resolve-Path -LiteralPath $CMake).Path
 $ctest = Join-Path (Split-Path -Parent $CMake) 'ctest.exe'
 $build = Join-Path $root 'artifacts\native\msvc2022'
+if ($Coverage) {
+    if ($Sanitize) { throw 'Use separate runs for Coverage and Sanitize.' }
+    $build = Join-Path $root 'artifacts\native\coverage'
+    $collector = Join-Path $CompilerRoot 'Common7\IDE\Extensions\Microsoft\CodeCoverage.Console\Microsoft.CodeCoverage.Console.exe'
+    $runtime = Join-Path $CompilerRoot 'Team Tools\Dynamic Code Coverage Tools\amd64'
+    if (-not (Test-Path -LiteralPath $collector)) {
+        throw 'Install the Visual Studio Code Coverage Tools component.'
+    }
+    $env:Path = "$runtime;$env:Path"
+}
 if ($Sanitize) {
     $build = Join-Path $root 'artifacts\native\asan'
     $version = Get-Content -LiteralPath (Join-Path $CompilerRoot 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt')
@@ -55,6 +66,7 @@ $openjpeg = Join-Path $root 'artifacts\openjpeg'
 $static = Join-Path $openjpeg 'static-msvc2022'
 & $CMake -S (Join-Path $root 'native') -B $build -G 'Visual Studio 17 2022' -A x64 `
     "-DCMAKE_GENERATOR_INSTANCE=$CompilerRoot" -DBUILD_TESTING=ON "-DNFX_SANITIZE=$($Sanitize.IsPresent)" `
+    "-DNFX_COVERAGE=$($Coverage.IsPresent)" `
     "-DOPENJPEG_INCLUDE_DIR:PATH=$openjpeg\openjpeg-2.5.4\src\lib\openjp2" `
     "-DOPENJPEG_CONFIG_DIR:PATH=$static\src\lib\openjp2" `
     "-DOPENJPEG_LIBRARY:FILEPATH=$static\bin\Release\openjp2.lib" `
@@ -64,3 +76,19 @@ if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Native reader build failed.' }
 & $ctest --test-dir $build -C Release --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw 'Native reader tests failed.' }
+if ($Coverage) {
+    $output = Join-Path $root 'coverage\native'
+    New-Item -ItemType Directory -Force -Path $output | Out-Null
+    $data = @()
+    foreach ($name in @('reader_tests', 'jpeg_tests', 'wavelet_tests')) {
+        $exe = Join-Path $build "Release\$name.exe"
+        $file = Join-Path $output "$name.coverage"
+        & $collector collect -o $file -if $exe $exe
+        if ($LASTEXITCODE -ne 0) { throw "Coverage collection failed for $name." }
+        $data += $file
+    }
+    $report = Join-Path $output 'cobertura.xml'
+    & $collector merge -f cobertura -o $report $data
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot merge native coverage.' }
+    Write-Output "Standalone native coverage written to $report"
+}

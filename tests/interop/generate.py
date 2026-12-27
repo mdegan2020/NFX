@@ -22,7 +22,6 @@ def sha(data):
 
 
 def jpeg2000(pixels, rows, cols, bits, encoder, profile, header):
-    # One tile, so the CLI's tile-part order already matches both profiles.
     epje = profile == "EPJE"
     targets = [0.03125, 0.0625, 0.125, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 1,
                1.1, 1.2, 1.3, 1.5, 1.7, 2, 2.3, 2.8, 3.5]
@@ -46,20 +45,28 @@ def jpeg2000(pixels, rows, cols, bits, encoder, profile, header):
     while data[pos:pos + 2] != b"\xff\x90":
         pos += 2 + struct.unpack_from(">H", data, pos + 2)[0]
     first = pos
-    lengths = bytearray()
+    tiles = ((rows + 1023) // 1024) * ((cols + 1023) // 1024)
+    payloads = {}
     parts = 6 if epje else 1
-    for index in range(parts):
+    for _ in range(parts * tiles):
         sot, size, tile, length, number, count = struct.unpack_from(">HHHIBB", data, pos)
-        if (sot, size, tile, number, count) != (0xFF90, 10, 0, index, parts):
+        if ((sot, size, count) != (0xFF90, 10, parts) or tile >= tiles
+                or number >= parts or (number, tile) in payloads or length < 14):
             raise ValueError("Unexpected tile-part layout")
-        if epje:
-            lengths.extend(b"\0\0")
-        lengths.extend(struct.pack(">I", length))
+        payloads[number, tile] = data[pos:pos + length]
         pos += length
     if data[pos:] != b"\xff\xd9":
         raise ValueError("Missing JPEG 2000 EOC")
+    # EPJE interleaves the tiles at each resolution, including edge tiles.
+    lengths = bytearray()
+    body = bytearray()
+    for (_, tile), payload in sorted(payloads.items()):
+        if epje:
+            lengths.extend(struct.pack(">H", tile))
+        lengths.extend(struct.pack(">I", len(payload)))
+        body.extend(payload)
     tlm = struct.pack(">HHBB", 0xFF55, 4 + len(lengths), 0, 96 if epje else 64)
-    data = data[:6] + b"\0\2" + data[8:first] + tlm + lengths + data[first:]
+    data = data[:6] + b"\0\2" + data[8:first] + tlm + lengths + body + data[pos:]
 
     rate = 8 * len(data) / (rows * cols)
     header["COMRAT"].value = f"N{int(10 * rate + 0.5):03d}"
@@ -204,7 +211,8 @@ def make_file(path, specs, encoder):
     header["OSTAID"].value = "JBPY"
     header["NUMI"].value = len(specs)
     segments = ntf["ImageSegments"]
-    parts = [make_image(seg, i, spec, encoder)
+    parts = [make_image(seg, i, spec, encoder[spec[-1]] if isinstance(encoder, dict)
+                        else encoder)
              for i, (seg, spec) in enumerate(zip(segments, specs, strict=True), 1)]
     ntf.finalize()
     header["FDT"].value = "20261014120900"
@@ -231,6 +239,7 @@ def main():
     if args.encoder:
         files.append(make_file(folder / "wavelet.ntf", [
             (97, 131, 1, 16, "NPJE"), (89, 109, 1, 8, "EPJE"),
+            (43, 1031, 1, 16, "NPJE"), (1025, 45, 1, 8, "EPJE"),
         ], args.encoder))
     if args.cjpeg:
         files.append(make_file(folder / "predictive.ntf", [
@@ -242,6 +251,12 @@ def main():
             (27, 39, 1, 12, "M5"), (19, 29, 3, 8, "M5"),
             (31, 40, 1, 16, "M5"),
         ], args.cjpeg))
+    if args.encoder and args.cjpeg:
+        files.append(make_file(folder / "mixed.ntf", [
+            (22, 29, 1, 10, "C5"), (49, 1027, 1, 8, "EPJE"), (29, 38, 3, 8, "NC"),
+            (34, 45, 1, 16, "M5"), (1037, 57, 1, 16, "NPJE"),
+        ], {"C5": args.cjpeg, "M5": args.cjpeg, "NC": None,
+            "NPJE": args.encoder, "EPJE": args.encoder}))
     manifest = dict(version=1, producer="jbpy", files=files)
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",
                                          encoding="utf-8")

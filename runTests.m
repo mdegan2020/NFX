@@ -8,7 +8,8 @@ function results = runTests(options)
     %
     %   RESULTS = runTests(OpenJPEG=ENCODER) includes the optional Windows
     %   OpenJPEG 2.5.4 tests. NFX_OPENJPEG supplies the default executable path.
-    %   LargeData=true also includes full-resolution compression tests.
+    %   LargeData=true also includes full-resolution compression tests,
+    %   sparse offsets, deterministic region matrices and timing tool checks.
     %   The 20-frame test retains several GB and requires OpenJPEG.
     %   OpenJPEGMex=true includes tests for a built in-memory MEX backend.
     %   Supply both options to include cross-backend interoperability tests.

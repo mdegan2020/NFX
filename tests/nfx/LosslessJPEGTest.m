@@ -191,15 +191,8 @@ classdef LosslessJPEGTest < NfxTest
         end
 
         function fullWidthFrameUsesMatlab(t)
-            % The SOF3 dimension field extends beyond libjpeg's 65,500.
-            % Each residual for this constant image is five zero bits.
-            [~, ~, stream] = literalJPEG(8, Size=[1 1], Block=[0 0], Pixels=uint8(128));
-            sof = start(stream, 195);
-            stream(sof + (7:8)) = 255;
-            stream = [stream(1:end-3) zeros(1, 40959, 'uint8') uint8(31) stream(end-1:end)];
-            bytes = literalJPEG(8, Size=[1 65535], Block=[0 0], Payload=stream);
-            bytes(10:11) = uint8('06');
-            checkFile(t, bytes, repmat(uint8(128), 1, 65535), stream, 8, 'auto');
+            [bytes, pixels, stream] = literalWideJPEG();
+            checkFile(t, bytes, pixels, stream, 8, 'auto');
             if nfx.internal.hasNativeReader()
                 [~, ok, s] = nfx.File.read(fullfile(t.folder, 'jpeg.ntf'), ...
                     readAll=true, Backend="native");

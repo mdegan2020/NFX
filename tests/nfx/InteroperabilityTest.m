@@ -29,6 +29,46 @@ classdef InteroperabilityTest < NfxTest
             putBytes(path, literalReaderFile() + 1);
             t.verifyError(check, 'oracle:File');
         end
+
+        function mixedExpectationsCheckStageBytesAndSamples(t)
+            path = fullfile(t.folder, 'literal.ntf');
+            putBytes(path, literalReaderFile());
+            hash = readerDigest(uint8(197));
+            image = struct('iid1', 'IMAGE', 'rows', 1, 'columns', 1, ...
+                'bands', 1, 'frames', 1, 'ic', 'NC', 'profile', 'NC', ...
+                'pixelClass', 'uint8', 'nbpp', 8, 'abpp', 8, ...
+                'pixels', hash, 'stored', hash);
+            good = struct('file', 'literal.ntf', 'sha256', readerDigest(path), ...
+                'ostaid', 'ORIGIN', 'texts', 0, 'des', 0, 'images', image, ...
+                'expect', 'semantic');
+            short = fullfile(t.folder, 'short.ntf');
+            putBytes(short, uint8('NITF02.10'));
+            bad = struct('file', 'short.ntf', 'sha256', readerDigest(short), ...
+                'expect', 'reject', 'stage', 'metadata', ...
+                'code', 'MalformedFile', 'offset', 0);
+            damaged = fullfile(t.folder, 'damaged.ntf');
+            bytes = literalJPEG(12);
+            bytes(end) = 0;
+            putBytes(damaged, bytes);
+            pixels = struct('file', 'damaged.ntf', 'sha256', readerDigest(damaged), ...
+                'expect', 'reject', 'stage', 'pixels', 'code', 'MalformedFile', ...
+                'index', 1);
+            spec = struct('version', 2, 'producer', 'literal', ...
+                'files', {{good, bad, pixels}});
+            manifest = fullfile(t.folder, 'manifest.json');
+            check = @() checkReaderCorpus(manifest, t.folder, 'matlab');
+            putBytes(manifest, uint8(jsonencode(spec)));
+            check();
+            spec.files{2}.offset = 1;
+            putBytes(manifest, uint8(jsonencode(spec)));
+            t.verifyError(check, 'oracle:Rejection');
+            spec.files{2}.stage = 'pixels';
+            putBytes(manifest, uint8(jsonencode(spec)));
+            t.verifyError(check, 'oracle:Stage');
+            spec.files{1}.expect = 'maybe';
+            putBytes(manifest, uint8(jsonencode(spec)));
+            t.verifyError(check, 'oracle:Manifest');
+        end
     end
     methods (Test, TestTags = {'ExternalCorpus'})
         function referenceMATLAB(t)

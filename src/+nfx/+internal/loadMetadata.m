@@ -29,7 +29,7 @@ function [source, identity, ok, status] = loadMetadata(filename, maxBytes, memor
             status.code = 'ResourceLimit';
             status.message = 'File header bytes exceed MaxBytes.'; return
         end
-        fixed = readRange(fid, 0, 360);
+        fixed = nfx.internal.readRange(fid, 0, 360);
         cursor = nfx.internal.NITFReader(fixed, 355, 360);
         [hl, cursor] = cursor.integer(6, 388, min(source.length, 999999));
         if ~cursor.ok, status = cursor.status; return; end
@@ -37,7 +37,7 @@ function [source, identity, ok, status] = loadMetadata(filename, maxBytes, memor
             status.code = 'ResourceLimit';
             status.message = 'File header bytes exceed MaxBytes.'; return
         end
-        header = [fixed readRange(fid, 360, hl - 360)];
+        header = [fixed nfx.internal.readRange(fid, 360, hl - 360)];
         source.bytes = header; source.ranges = [0 hl 0];
         [directory, valid, status] = nfx.internal.indexNITF(source, false);
         if ~valid, return; end
@@ -63,7 +63,7 @@ function [source, identity, ok, status] = loadMetadata(filename, maxBytes, memor
         bytes = zeros(1, total, 'uint8'); bytes(1:hl) = header;
         for k = 2:size(ranges, 1)
             bytes(ranges(k, 3) + (1:ranges(k, 2))) = ...
-                readRange(fid, ranges(k, 1), ranges(k, 2));
+                nfx.internal.readRange(fid, ranges(k, 1), ranges(k, 2));
         end
         after = dir(identity.path);
         if isempty(after) || after.bytes ~= identity.length || ...
@@ -76,17 +76,11 @@ function [source, identity, ok, status] = loadMetadata(filename, maxBytes, memor
         status.path = filename;
         clear cleanup
     catch exception
-        status.code = 'IOError'; status.message = exception.message;
+        if strcmp(exception.identifier, 'nfx:MemoryUsage'), rethrow(exception); end
+        status.code = 'IOError';
+        if nfx.internal.isAllocationFailure(exception)
+            status.code = 'ResourceLimit';
+        end
+        status.message = exception.message;
     end
-end
-
-function bytes = readRange(fid, offset, count)
-    if fseek(fid, offset, 'bof') ~= 0
-        error('nfx:ReadSeek', 'Cannot seek to a metadata range.');
-    end
-    [bytes, actual] = fread(fid, count, '*uint8');
-    if actual ~= count
-        error('nfx:ReadShort', 'The source ended within a metadata range.');
-    end
-    bytes = reshape(bytes, 1, []);
 end

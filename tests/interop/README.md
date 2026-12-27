@@ -14,9 +14,11 @@ The generator has no NFX dependency.
 ```powershell
 python -m pip install --target artifacts/interop-python jbpy==0.7.0
 $env:PYTHONPATH = 'artifacts/interop-python'
-python tests/interop/generate.py tests/data/reference --encoder $env:NFX_OPENJPEG
+$cjpeg = 'artifacts/libjpeg-turbo/reference/Release/cjpeg-static.exe'
+python tests/interop/generate.py tests/data/reference --encoder $env:NFX_OPENJPEG --cjpeg $cjpeg
 ```
 
+Set both paths to the installed encoders for the file 5 examples below.
 Omit all encoder options for NC only. Use `--cjpeg` with the path to
 libjpeg-turbo 3.2.2 cjpeg to add a C5 file containing 8-, 10-, 12-, 14-
 and 16-bit MONO and 8-bit RGB imagery. Python constructs NITF APP6 and
@@ -27,7 +29,8 @@ omits the first and last block and includes pad pixels in stored blocks.
 To add JPEG2000, use `--encoder` with the
 path to OpenJPEG 2.5.4 `opj_compress`. The generator creates a three-image
 file with 16-bit monochrome, RGB and an image smaller than one block.
-The optional file has lossless NPJE and EPJE images. The CLI encodes the
+The optional file has single- and multi-tile NPJE and EPJE images. With
+both encoders, file five mixes C5, EPJE, NC, M5 and NPJE. The CLI encodes the
 wavelet data. Python constructs the capability declaration and tile length
 tables, jbpy writes the container and J2KLRA, and independent source
 samples provide the expected values. The CLI and the legacy MEX share a
@@ -41,6 +44,20 @@ results = runTests(Corpus=manifest, OpenJPEGMex=true, NativeReader=true);
 ```
 
 ## Supply other local files
+
+Version 2 also accepts a per-file `expect`. The default `exact` checks
+byte-identical rewrites. `semantic` checks the rewritten imagery, its
+stored payloads and the listed metadata. `read` skips rewriting. For
+`reject`, supply `file`, `sha256`, `stage` (`metadata` or `pixels`) and
+the expected status `code`. Optional `offset` and `index` check the
+zero-based byte and one-based segment. A pixel rejection must first pass
+metadata reading. Rejections describe NFX boundaries, not conformance.
+
+To verify a pinned set of public reader boundary cases, run
+`python tests/interop/public_samples.py tests/data/public --download` in
+an empty destination. Omit `--download` to check existing files offline.
+Use the resulting manifest with `runTests(Corpus=...)`. No runtime
+dependency is added to NFX.
 
 Use JSON version 1. Name the independent producer and supply one entry per
 file and one reference per image in file order. This abbreviated example
@@ -71,8 +88,7 @@ shows the fields. Replace each digest with 64 lowercase hexadecimal digits.
   Serialize uint16 values low byte first. Use known source arrays or
   independent reference decodes to produce these hashes.
 - Optional `padMask` covers a logical image in column-major order, one
-  byte per pixel (1 for omitted or padded, 0 otherwise). For mixed files
-  use an empty string on other images to keep a common record structure.
+  byte per pixel (1 for omitted or padded, 0 otherwise).
 - Use `NC`, `C5`, `M5`, `NPJE` or `EPJE` for `profile`. The tests compare metadata-only,
   deferred selected and full reads, original compressed snapshots, native
   classes, dimensions, every sample through its digest and rewritten bytes.
@@ -88,6 +104,9 @@ report = runReaderBenchmarks();
     Shape=[1536 4608], Segments=5, Backends=["matlab" "mex" "native"], ...
     Threads=[4 8], Samples=5);
 report = runReaderBenchmarks(Corpus=manifest, FileIndex=2, Samples=10);
+chips = runReaderBenchmarks(Corpus=manifest, FileIndex=5, Samples=20, ...
+    Modes="region", Regions=[2 8 49 1010 1027 2; 4 1 20 2 8 0]);
+stats = runReaderEndurance(Corpus=manifest, FileIndex=5, Iterations=1000);
 ```
 
 Use `Profile="EPJE"` for the other progression and `Shape=[5000 15000]`
@@ -128,3 +147,25 @@ form uses the supplied file directly and ignores the generation options.
 - Timings do not impose functional pass thresholds. Save reports locally
   with `writetable(report, fullfile('artifacts','reader.csv'))` after
   creating the directory if needed.
+- Region rows are image, first and last row, first and last column, then
+  reduction. They time a deferred image's `readRegion` only. Unknown actual
+  I/O and temporary stream sizes appear as NaN. The complete source and
+  independent reduced decode are checked outside the timed operation.
+- Use `compareReaderBenchmarks(baseline, current)` with tables or CSV
+  paths. A median shift over 10% is flagged by default. CV over 0.10 or
+  fewer than five observations requests a repeat. Changing a job's
+  effective decoder, machine, MATLAB release, selection or digest prevents
+  pairing. Use at least twenty samples to compare p95.
+- For isolated memory, run `./tools/measureReaderMemory.ps1 -Corpus
+  tests/data/reference/manifest.json -FileIndex 5 -Mode region -Region
+  2,8,49,1010,1027,2` from PowerShell with MATLAB on PATH. The optional
+  `-Matlab` parameter supplies an executable path. This starts one fresh
+  batch for one checked request and saves counters in `artifacts/reader-memory`.
+  The JSON records requested and effective backends. Peak increase
+  is the change in process high-water mark. The peak may
+  have already occurred during startup.
+- Endurance intervals include verification. Stable MATLAB descriptors,
+  an unchanged fixture directory listing and exact outputs are required.
+  The listing excludes the system temporary directory. JPEG2000ReadTest
+  checks cleanup of MATLAB's temporary C8 inputs. Private and working-set memory,
+  system handles and threads include other MATLAB activity.

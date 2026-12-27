@@ -4,6 +4,16 @@ classdef ReadMemoryTest < NfxTest
         reader = {'file', 'collection', 'image', 'all', 'segment'}
     end
     methods (Test)
+        function promotedMetadataWarningRetainsItsIdentifier(t)
+            path = fullfile(t.folder, 'warning.ntf');
+            putBytes(path, literalReaderFile());
+            state = warning('error', 'nfx:MemoryUsage');
+            restoreWarning = onCleanup(@() warning(state));
+            t.verifyError(@() nfx.File.read(path, MemoryWarningBytes=0), ...
+                'nfx:MemoryUsage');
+            t.verifyWarningFree(@() nfx.File.read(path, MemoryWarningBytes=Inf));
+        end
+
         function warningDoesNotBlockRequestedRead(t)
             file = fixtureFile(); filename = fullfile(t.folder, 'memory.ntf');
             file.write(filename);
