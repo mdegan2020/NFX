@@ -27,13 +27,13 @@ The same option creates a second file with M5 12- and 16-bit monochrome
 and 8-bit RGB segments. jbpy writes the block and pad masks. Each image
 omits the first and last block and includes pad pixels in stored blocks.
 To add JPEG2000, use `--encoder` with the
-path to OpenJPEG 2.5.4 `opj_compress`. The generator creates a three-image
-file with 16-bit monochrome, RGB and an image smaller than one block.
-The optional file has single- and multi-tile NPJE and EPJE images. With
-both encoders, file five mixes C5, EPJE, NC, M5 and NPJE. The CLI encodes the
-wavelet data. Python constructs the capability declaration and tile length
-tables, jbpy writes the container and J2KLRA, and independent source
-samples provide the expected values. The CLI and the legacy MEX share a
+path to OpenJPEG 2.5.4 `opj_compress`. The six-image wavelet file includes
+single- and multi-tile cases and an 11-bit plane for each profile. A PGM
+maximum value of 2047 conveys 11-bit precision to the encoder. With both
+encoders, file five mixes C5, EPJE, NC, M5 and NPJE for a total of 23 images
+across five files. The CLI encodes the wavelet data. Python constructs
+the capability declaration and tile length tables. jbpy writes the
+container and J2KLRA. Independent source samples provide the expected values. The CLI and the legacy MEX share a
 codec family. MATLAB provides another decode path.
 
 ```matlab
@@ -95,6 +95,32 @@ shows the fields. Replace each digest with 64 lowercase hexadecimal digits.
   Each deferred image also supplies a bottom-right chip across all bands
   and frames. The expected values come from the digest-checked full image.
   No data is uploaded. Test output files use a temporary folder.
+
+### Check a new product
+
+Use a copy of the original file with all markings intact. Keep any
+distribution restrictions with the file. Run the following checks locally.
+
+1. Record the producer, input hash, reader options and independent source
+   of the reference values. Use a separate manifest for exploratory files.
+2. Compare directory counts and unknown or repeated TRE bytes. Check
+   `status.metadata_complete` and the warnings returned by `file.validate()`.
+   Record skipped semantic checks alongside any successful pixel comparison.
+3. For C8, check the original J2KLRA position, component precision, an
+   interior tile crossing and an edge window at levels 0–5. For M5, verify
+   the pad mask independently of the pixel values.
+4. For split SENSRBs, compare each physical record with the source. Check
+   time and value pairs per type in wire order, including repeated times.
+   Test a metadata edit that leaves all unmodified ranges byte-identical.
+5. For a motion collection, keep the manifest and members together. Compare
+   block order, frame timestamps and sample hashes. Test both deferred and
+   fully loaded rewrites. A file manifest alone cannot verify these links.
+
+The suite includes `SensorInteropTest`, `CommercialInteropTest` and
+`WaveletInteropTest` for compact controls without external files. The
+Python generator provides repeatable independent examples. Public products
+and simulated cases provide different evidence, so retain their provenance
+when reporting test results.
 
 ## Benchmark a workload
 

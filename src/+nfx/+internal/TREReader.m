@@ -219,6 +219,47 @@ classdef (Hidden) TREReader
             end
         end
 
+        function obj = sensorSpelling(obj, encoded, format, number) %#codegen
+            %sensorSpelling - Check alternative Appendix Z numeric padding
+            % Z.2.2.4 and Z.4.3 allow leading zeros and a variable decimal
+            % point. Normalize only the replay copy, never the stored TRE.
+            if ~obj.ok || ~isfinite(number), return; end
+            first = obj.position - numel(encoded);
+            raw = obj.data(first:obj.position - 1);
+            if isequal(raw, encoded), return; end
+            text = char(raw);
+            if format == 'E'
+                % Only BCS-A permits spaces before a number or an exponent.
+                start = find(text ~= ' ', 1);
+                text = text(start:end);
+            end
+            signed = any(text(1) == '+-');
+            valid = ~any(format == 'LO') || signed;
+            text = text(1 + signed:end);
+            marker = find(text == 'E' | text == 'e', 1);
+            if ~isempty(marker)
+                exponent = text(marker+1:end);
+                if ~isempty(exponent) && any(exponent(1) == '+-')
+                    exponent = exponent(2:end);
+                end
+                text = text(1:marker-1);
+                point = find(text == '.', 1);
+                valid = valid && format == 'E' && ...
+                    ~isempty(exponent) && numel(exponent) <= 2 && ...
+                    all(exponent >= '0' & exponent <= '9') && ...
+                    ~isempty(point) && point > 1 && all(text(1:point-2) == '0') && ...
+                    (number == 0 || text(point-1) ~= '0');
+            end
+            digits = text >= '0' & text <= '9';
+            valid = valid && any(digits) && all(digits | text == '.') && ...
+                nnz(text == '.') <= 1 && str2double(char(encoded)) == number;
+            if ~valid
+                obj = obj.fail('InvalidField', 'Invalid sensor numeric field.');
+                return
+            end
+            obj.data(first:obj.position - 1) = encoded;
+        end
+
         function [value, obj] = count(obj, width, minimum, maximum) %#codegen
             %count - Bound a repeated group before allocating its entries
             [value, obj] = obj.number(width, 0, maximum, true);

@@ -1,4 +1,4 @@
-function [files,report] = mieCollectionPlan(collection) %#codegen
+function [files,report] = mieCollectionPlan(collection, listMarkings) %#codegen
     %mieCollectionPlan - Derive all collection files without publishing bytes
     item = struct('filename','','file',nfx.File(),'camera_set_index',0,'time_interval_index',0,'manifest',false);
     files = repmat(item,1,0); [definitions,report] = mieCollectionDefinitions(collection);
@@ -71,7 +71,7 @@ function [files,report] = mieCollectionPlan(collection) %#codegen
         current = item; current.manifest = true;
         current.filename = collectionFilename(collection.base_name,0,0,definitions.sets);
         files = [current files];
-        [manifest,report] = addFileList(manifest,{files.filename},report);
+        [manifest,report] = addFileList(manifest, files, report, listMarkings);
         files(1).file = manifest;
     end
     report = mieIssue(report,isempty(files),'EmptyCollection','blocks','The collection must produce at least one file.');
@@ -215,25 +215,54 @@ function mappings = blockMappings(collection,definitions,indices,cameraIndices,s
     end
 end
 
-function [file,report] = addFileList(file,names,report) %#codegen
-    %addFileList - Split manifest text at whole CRLF-terminated filenames
-    buffer = ''; count = 0;
-    for k = 1:numel(names)
-        line = [names{k} char([13 10])];
-        if numel(buffer)+numel(line) > 99998
-            count = count+1; [file,report] = listSegment(file,buffer,count,report); buffer = '';
-        end
-        buffer = [buffer line]; %#ok<AGROW>
+function [file,report] = addFileList(file,files,report,markings) %#codegen
+    %addFileList - Preserve complete original lists even if more lines fit
+    members = [[files.camera_set_index]; [files.time_interval_index]];
+    imported = ~isempty(markings) && isequal([markings.members], members);
+    uniform = true;
+    lengths = zeros(1, numel(files));
+    for k = 1:numel(files)
+        lengths(k) = numel(files(k).filename) + 2;
     end
-    if ~isempty(buffer), [file,report] = listSegment(file,buffer,count+1,report); end
+    first = 1;
+    for k = 1:numel(markings)
+        last = first + size(markings(k).members, 2) - 1;
+        imported = imported && sum(lengths(first:last)) <= 99998;
+        uniform = uniform && strcmp(markings(k).clsy, markings(1).clsy) && ...
+            strcmp(markings(k).ctlh, markings(1).ctlh);
+        first = last + 1;
+    end
+    if ~imported && ~uniform
+        report = mieIssue(report, true, 'ManifestMarkings', 'base_name', ...
+            'Cannot redistribute different handling codes across a new FILE list partition.');
+        return
+    end
+    first = 1; count = 0;
+    while first <= numel(files)
+        count = count + 1;
+        last = numel(files);
+        if imported, last = first + size(markings(count).members, 2) - 1; end
+        buffer = '';
+        for k = first:last
+            if numel(buffer) + lengths(k) > 99998, break; end
+            buffer = [buffer files(k).filename char([13 10])]; %#ok<AGROW>
+            first = k + 1;
+        end
+        [file,report] = listSegment(file,buffer,count,report,markings);
+    end
 end
 
-function [file,report] = listSegment(file,buffer,index,report) %#codegen
+function [file,report] = listSegment(file,buffer,index,report,markings) %#codegen
     %listSegment - Use normative FILEnnn identifiers and the exact list title
     if numel(file.texts) >= 999
         report = mieIssue(report,true,'ManifestTextCount','base_name','The complete manifest exceeds 999 text segments.'); return
     end
     header = nfx.TextHeader(textid=sprintf('FILE%03.0f',index),txtdt=file.header.fdt, ...
         txtitl='MIE4NITF Manifest File List',tsclas='U');
+    if ~isempty(markings)
+        codes = markings(min(index, numel(markings)));
+        header.tsclsy = codes.clsy;
+        header.tsctlh = codes.ctlh;
+    end
     file = file+nfx.TextSegment(buffer,header=header);
 end

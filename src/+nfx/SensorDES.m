@@ -21,6 +21,8 @@ classdef (Abstract) SensorDES
         assoc_elem_uuid {mustBeSensorUUIDs} = cell(1,0)
         desver {mustBeMetadata(desver,1,99,1)} = 2
         desclas {mustBeAscii(desclas,1)} = 'U'
+        desclsy {mustBeAscii(desclsy,2)} = ''
+        desctlh {mustBeAscii(desctlh,2)} = ''
     end
     methods (Abstract)
         report = validate(obj)
@@ -44,6 +46,7 @@ classdef (Abstract) SensorDES
                 value = [value textField(obj.assoc_elem_uuid{k},36)]; %#ok<AGROW>
             end
             header = nfx.DESHeader(desid=obj.desid,desver=obj.desver,desclas=obj.desclas, ...
+                desclsy=obj.desclsy,desctlh=obj.desctlh, ...
                 desshf=[value uint8('0000')]);
         end
         function value = segment(obj) %#codegen
@@ -65,6 +68,7 @@ classdef (Abstract) SensorDES
                     'Supply the matching unclassified DESHeader.'); return
             end
             obj.desver = header.desver; obj.desclas = header.desclas;
+            obj.desclsy = header.desclsy; obj.desctlh = header.desctlh;
             reader = nfx.internal.TREReader(header.desshf);
             [text, reader] = reader.text(36, false);
             if reader.ok, obj.uuid = text; end
@@ -119,6 +123,7 @@ classdef (Abstract) SensorDES
                 end
             end
             report = addIssue(report,isnan(obj.desver),'Required','desver','Supply the supported definition version.',reference);
+            report = markingReport(report, obj.desclsy, obj.desctlh);
             report = addIssue(report,~strcmp(obj.desclas,'U'),'UnsupportedClassification','desclas', ...
                 'Supply an explicit U classification.',reference);
             report = addIssue(report,246+3*count+36*numel(obj.assoc_elem_uuid) > 9998, ...

@@ -116,9 +116,9 @@ classdef JPEG2000
                 status.message = 'Decoded image samples exceed MaxPixels.'; return
             end
             selected = find(strcmp({records.tag}, 'J2KLRA'));
-            if ~isscalar(selected) || selected ~= numel(records)
+            if ~isscalar(selected)
                 status.code = 'MalformedFile';
-                status.message = 'A compressed image needs one final original J2KLRA record.';
+                status.message = 'A compressed image needs one original J2KLRA record.';
                 return
             end
             payload = records(selected).payload;
@@ -152,7 +152,8 @@ classdef JPEG2000
             pixels = zeros(0, 0, 'uint8');
             [obj, ok, status] = nfx.JPEG2000.inspectRead(data, entry, records, maxPixels);
             if ~ok, return; end
-            [pixels, ok, child] = nfx.internal.decodeJPEG2000(data, backend, threads, maxPixels);
+            [pixels, ok, child] = nfx.internal.decodeJPEG2000( ...
+                data, backend, threads, maxPixels, [], obj.info.precision);
             if ~ok
                 status.code = child.code; status.message = child.message; return
             end
@@ -168,7 +169,7 @@ classdef JPEG2000
         function ok = matches(info, pixels)
             %matches - Require the inspected dimensions and sample class
             ok = (isa(pixels, 'uint8') || isa(pixels, 'uint16')) && ...
-                8 + 8 * isa(pixels, 'uint16') == info.precision && ...
+                1 + isa(pixels, 'uint16') == ceil(info.precision / 8) && ...
                 isequal(size(pixels, 1:3), info.dimensions) && ndims(pixels) <= 3;
         end
     end
@@ -202,12 +203,13 @@ classdef JPEG2000
             if count > options.MaxPixels
                 error('nfx:OpenJPEGResourceLimit', 'Decoded samples exceed MaxPixels.');
             end
-            native = strcmp(nfx.internal.waveletBackend(options.Backend), 'native');
+            native = strcmp(nfx.internal.waveletBackend( ...
+                options.Backend, false, info.precision), 'native');
             workspace = nfx.internal.waveletMemory(info.dimensions, native, options.Threads);
-            nfx.internal.warnMemory(numel(data) + count * info.precision / 8 + ...
+            nfx.internal.warnMemory(numel(data) + count * ceil(info.precision / 8) + ...
                 workspace, options.MemoryWarningBytes);
             [pixels, ok, status] = nfx.internal.decodeJPEG2000( ...
-                data, options.Backend, options.Threads, options.MaxPixels);
+                data, options.Backend, options.Threads, options.MaxPixels, [], info.precision);
             if ~ok, error('nfx:JPEG2000Decode', '%s: %s', status.code, status.message); end
             if ~nfx.JPEG2000.matches(info, pixels)
                 error('nfx:JPEG2000Geometry', 'Decoded samples disagree with the codestream.');

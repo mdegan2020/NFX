@@ -1,5 +1,45 @@
 classdef CollectionManifestReadTest < NfxTest
     methods (Test)
+        function shortManifestListRetainsOriginalGroups(t)
+            source = fixtureMIECollection();
+            paths = source.write(t.folder);
+            % Put only the manifest line in FILE001. Both lists fit in
+            % one segment, but the producer marked each list separately.
+            path = paths{end};
+            raw = readBytes(path);
+            [index, ok] = nfx.internal.indexNITF(raw);
+            t.assertTrue(ok);
+            loc = index.texts.location;
+            header = raw(loc.headerOffset + 1:loc.dataOffset);
+            header(108:109) = uint8('US');
+            header(121) = uint8('1');
+            other = header;
+            other(9) = uint8('2');
+            other(121) = uint8('2');
+            data = raw(loc.dataOffset + (1:loc.dataLength));
+            split = find(data == 10, 1);
+            % No images, graphics or DESs in this test manifest.
+            table = sprintf('002%04d%05d%04d%05d', numel(header), ...
+                split, numel(other), numel(data) - split);
+            raw = [raw(1:369) uint8(table) raw(382:loc.headerOffset) ...
+                header data(1:split) other data(split + 1:end)];
+            raw(343:360) = uint8(sprintf('%012d%06d', numel(raw), index.hl + 9));
+            putBytes(path, raw);
+            [copy, ok, s] = nfx.MIECollection.read(path, readAll=false);
+            t.assertTrue(ok, s.message);
+            t.verifyFalse(s.metadata_complete);
+            dest = fullfile(t.folder, 'split'); mkdir(dest);
+            names = copy.write(dest, PassThrough=true);
+            t.verifyEqual(readBytes(names{end}), raw);
+            copy.base_name = 'renamed';
+            plan = copy.plan();
+            lists = plan(1).file.texts;
+            t.assertNumElements(lists, 2);
+            t.verifyEqual(lists(1).data, [plan(1).filename char([13 10])]);
+            t.verifyEqual(lists(1).header.tsctlh, '1');
+            t.verifyEqual(lists(2).header.tsctlh, '2');
+        end
+
         function splitFilenameListsReadEveryNamedMember(t)
             collection = longCollection();
             folder = t.folder;
@@ -7,11 +47,28 @@ classdef CollectionManifestReadTest < NfxTest
             [manifest, ok, status] = nfx.File.read(paths{end}, readAll=true);
             t.assertTrue(ok, status.message); t.assertNumElements(manifest.texts, 2);
             t.verifyEqual(manifest.texts(2).header.textid, 'FILE002');
+            bytes = readBytes(paths{end});
+            [index, ok] = nfx.internal.indexNITF(bytes);
+            t.assertTrue(ok);
+            for k = 1:2
+                at = index.texts(k).location.headerOffset;
+                bytes(at + (108:109)) = uint8('US');
+                bytes(at + 121) = uint8('0') + uint8(k);
+            end
+            putBytes(paths{end}, bytes);
             [copy, ok, status] = nfx.MIECollection.read(paths{end});
             t.assertTrue(ok, status.message); t.verifyNumElements(copy.blocks, 650);
             planned = copy.plan();
             t.verifyEqual(planned(end).filename, [collection.base_name '.i650.ntf']);
             t.verifyEqual(planned(end).file.images.data, uint8(197));
+            t.verifyFalse(status.metadata_complete);
+            t.verifyEqual(planned(1).file.texts(1).header.tsctlh, '1');
+            t.verifyEqual(planned(1).file.texts(2).header.tsctlh, '2');
+            % Moving entries across the FILE boundary would change codes.
+            copy.base_name = repmat('n', 1, 151);
+            report = copy.validate();
+            t.verifyFalse(report.valid);
+            t.verifyTrue(any(strcmp({report.issues.id}, 'ManifestMarkings')));
             delete(paths{end - 1});
             [copy, ok, status] = nfx.MIECollection.read(paths{end});
             t.verifyFalse(ok); t.verifyEqual(status.code, 'MissingFile');

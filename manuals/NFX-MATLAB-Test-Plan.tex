@@ -109,9 +109,9 @@ test classes. Append \code{Test.m} to the class stems under \code{tests/nfx}.}
    and class, dimensions and stored significance survive the round trip.}
 \caseplan{MT-03}{TRE snapshots and owner rules}
   {Run Composition, TREInspection, TREDeserialize, TREDecodeVariants,
-   ReaderMetadata, Wrapper, Overflow and UnknownTRE. Exercise mutable
-   values, repeated tags, stable IDs, independent decode and removal.
-   Check unknown raw bytes, overflow pointers and malformed envelopes.}
+   ReaderMetadata, Wrapper, Overflow, FileRead, CommercialInterop and
+   UnknownTRE. Check IDs, removal, copied markings, opaque bytes,
+   interleaved overflow pointers and malformed envelopes.}
   {Attachment order and payload bytes remain stable. Changes to an
    unattached or decoded copy do not mutate an existing snapshot.
    Unsupported content remains available as raw records when its envelope
@@ -128,10 +128,10 @@ test classes. Append \code{Test.m} to the class stems under \code{tests/nfx}.}
 \folio{Sensors, profiles and motion}{Do not infer profile conformance
 from a generic validation or an apparently plausible decoded object.}
 \caseplan{MT-05}{Sensor series and continuations}
-  {Run Sensor, SensorField, SensorContinuation, SensorSeriesRead and
-   SensorVelocityCompatibility. Split module 12 across physical SENSRB
-   records. Include repeated type codes, nonmonotonic and duplicate
-   times, malformed continuations, attitude rounding and exponent limits.}
+  {Run Sensor, SensorField, SensorContinuation, SensorSeriesRead,
+   SensorInterop and SensorVelocityCompatibility. Vary split points,
+   padded numbers, repeated and out-of-order times, continuation context,
+   uncertainty targets, attitude rounding and exponent limits.}
   {The logical sensor regroups series by type without reordering samples.
    Invalid groups return no partial series. Level-8
    Pushbroom and Whiskbroom may omit the complete velocity module.
@@ -178,9 +178,9 @@ accelerated reads. Check retained state after successes and failures.}
    last partial block and cross-block crops equal complete array slices.
    Invalid entropy or metadata yields a controlled failure.}
 \caseplan{MT-11}{JPEG2000}
-  {Run JPEG2000Read, JPEG2000Backend, WaveletRegion, NativeWavelet,
-   OpenJPEG and OpenJPEGMex. Cover NPJE and EPJE, odd edges,
-   bands, tiles and six resolution grids. Compare CLI, MATLAB and MEX.
+  {Run JPEG2000Read, JPEG2000Backend, WaveletRegion, WaveletInterop,
+   NativeWavelet, OpenJPEG and OpenJPEGMex. Compare NPJE and EPJE at
+   8--16 bits, odd edges, tiles and six grids. Vary QCD and layer position.
    Corrupt COMRAT or J2KLRA. Test unavailable adapters under NT-13.}
   {The source digest matches full-resolution samples. Reduced crops
    match \code{imread} using both rounded-up endpoints. Metadata reads
@@ -251,9 +251,9 @@ python $generator tests/data/reference --encoder $encoder --cjpeg $cjpeg
 Supply a lossless-capable \code{cjpeg} from libjpeg-turbo 3.2.2. The
 native library build disables upstream tools. Supply this test-only
 executable separately. Omit a codec option to generate a smaller corpus.
-With both encoders, the five files hold 21 image segments. The files
-contain blocked NC, NPJE and EPJE with single and multiple tiles,
-predictive JPEG, masked predictive JPEG and a mixed file.
+With both encoders the five files hold 23 image segments. They contain
+blocked NC, single- and multi-tile NPJE and EPJE including 11-bit
+planes, predictive JPEG, masked predictive JPEG and a mixed file.
 
 \caseplan{MT-13}{External producer comparison}
   {Set \code{Corpus} to the generated \code{manifest.json}. Run

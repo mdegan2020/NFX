@@ -5,19 +5,32 @@ classdef (Hidden) TREStore
     end
     properties (Access = private)
         nextId = 1
+        codes = struct('clsy', '', 'ctlh', '')
+        markedIds = zeros(1, 0)
+        derivedTags = repmat(' ', 0, 6)
+        markedFrom = 0
+        layerPosition = 0
         packing = [-1 -1 0]
+        % An imported MIE owner can temporarily shed catalog or timing
+        % records. Keep its area partition with that owner across copies.
+        original = struct('records', {}, 'packing', {})
     end
     properties (Dependent, SetAccess = private)
         ids
         tags
+        overflowMarkings
     end
     methods (Static)
-        function obj = fromSnapshots(records, packing) %#codegen
+        function obj = fromSnapshots(records, packing, markings) %#codegen
             %fromSnapshots - Restore already checked homogeneous snapshots
             %   Internal deserialization supplies contiguous local IDs.
             obj = nfx.internal.TREStore();
             obj.records = records;
             if nargin > 1, obj.packing = packing; end
+            if nargin > 2 && (~isempty(markings.clsy) || ~isempty(markings.ctlh))
+                obj.codes = markings;
+                obj.markedIds = [records(sum(packing(1:2))+1:end).id];
+            end
             if ~isempty(records)
                 obj.nextId = max([records.id]) + 1;
             end
@@ -28,12 +41,39 @@ classdef (Hidden) TREStore
             %TREStore - Initialize variable-length homogeneous snapshots
             obj.records = nfx.internal.emptyTRERecords();
         end
-        function hint = layoutHint(obj) %#codegen
-            %layoutHint - Capture metadata and its imported area partition
-            hint = struct('records', obj.records, 'packing', obj.packing);
+        function obj = retain(obj, keep, source) %#codegen
+            %retain - Save the full layout when separating MIE metadata.
+            % Source includes the derived J2KLRA, unlike the editable list.
+            if nargin > 2 && obj.packing(1) >= 0
+                obj.original = struct('records', source.records, 'packing', obj.packing);
+            end
+            if ~isempty(obj.markedIds)
+                removed = obj.records(~keep);
+                marked = ismember([removed.id], obj.markedIds);
+                if nargin > 2 && any(marked)
+                    % The collection planner will issue fresh attachment
+                    % IDs when it puts back timing and catalog records.
+                    obj.derivedTags = vertcat(removed.tag);
+                    obj.markedFrom = find(marked, 1);
+                end
+                obj.markedIds = obj.markedIds(~ismember(obj.markedIds, [removed.id]));
+            end
+            if obj.layerPosition > 0
+                obj.layerPosition = nnz(keep(1:obj.layerPosition-1)) + 1;
+            end
+            obj.records = obj.records(keep);
+            obj.packing = [-1 -1 0];
         end
         function obj = restoreLayout(obj, hint) %#codegen
-            %restoreLayout - Reuse an imported partition for identical bytes
+            %restoreLayout - Reuse a partition for unchanged metadata
+            % An M10 destination hint cannot override a copied owner's
+            % partition, even if it has the very same record bytes.
+            if obj.packing(1) >= 0, return; end
+            if ~isempty(obj.original)
+                hint = obj.original;
+            elseif nargin < 2 || ~isempty(obj.markedIds)
+                return
+            end
             if numel(obj.records) ~= numel(hint.records), return; end
             for k = 1:numel(obj.records)
                 if ~strcmp(obj.records(k).tag, hint.records(k).tag) || ...
@@ -42,18 +82,47 @@ classdef (Hidden) TREStore
                 end
             end
             obj.packing = hint.packing;
+            if obj.markedFrom > 0
+                obj.markedIds = [obj.records(sum(obj.packing(1:2))+1:end).id];
+                obj.derivedTags = repmat(' ', 0, 6);
+                obj.markedFrom = 0;
+            end
+            obj.original = obj.original([]);
         end
         function obj = repack(obj) %#codegen
             %repack - Recompute area placement after an attachment change
             obj.packing = [-1 -1 0];
+            obj.layerPosition = 0;
+            obj.markedIds(obj.markedIds == 0) = [];
+        end
+        function codes = get.overflowMarkings(obj) %#codegen
+            codes = struct('clsy', '', 'ctlh', '');
+            if ~isempty(obj.markedIds), codes = obj.codes; end
+        end
+        function count = inlineLimit(obj) %#codegen
+            %inlineLimit - A surviving marked record must stay in overflow
+            count = numel(obj.records);
+            if isempty(obj.markedIds), return; end
+            first = find(ismember([obj.records.id], obj.markedIds), 1);
+            if ~isempty(first), count = first - 1; end
         end
         function obj = withJPEG2000(obj,payload)
-            %withJPEG2000 - Append a derived record with reserved identity zero
-            obj.records(end+1) = struct('tag','J2KLRA','payload',payload,'id',0);
+            %withJPEG2000 - Insert the derived record at its original position
+            record = struct('tag','J2KLRA','payload',payload,'id',0);
+            k = obj.layerPosition;
+            if k == 0, k = numel(obj.records) + 1; end
+            obj.records = [obj.records(1:k-1) record obj.records(k:end)];
         end
         function obj = withoutJPEG2000(obj) %#codegen
             %withoutJPEG2000 - Remove the derived record but retain packing
-            obj.records(strcmp({obj.records.tag}, 'J2KLRA')) = [];
+            k = find(strcmp({obj.records.tag}, 'J2KLRA'), 1);
+            if ~isempty(k)
+                % A trailing layer record follows later attachments, e.g.
+                % when a MotionBlock temporarily separates its MTIMSA.
+                obj.layerPosition = 0;
+                if k < numel(obj.records), obj.layerPosition = k; end
+                obj.records(k) = [];
+            end
         end
         function value = get.ids(obj) %#codegen
             %get.ids - Return logical identities in insertion order
@@ -210,6 +279,18 @@ classdef (Hidden) TREStore
             for k = 1:numel(snapshots)
                 obj.records(end+1) = struct('tag', snapshots(k).tag, 'payload', snapshots(k).payload, 'id', obj.nextId);
             end
+            if obj.markedFrom > 0
+                % A catalog can have repeated tags on opposite sides of
+                % the overflow boundary. Match one occurrence at a time.
+                tag = snapshots(1).tag;
+                matches = find(all(obj.derivedTags == tag, 2));
+                if ~isempty(matches)
+                    occurrence = nnz(strcmp({obj.records.tag}, tag));
+                    if occurrence <= numel(matches) && matches(occurrence) >= obj.markedFrom
+                        obj.markedIds(end+1) = obj.nextId;
+                    end
+                end
+            end
             obj.nextId = obj.nextId+1;
             obj.packing = [-1 -1 0];
         end
@@ -217,8 +298,7 @@ classdef (Hidden) TREStore
             %REMOVE - Remove every physical record in a logical attachment
             selected = [obj.records.id] == id;
             if ~any(selected), error('nfx:UnknownAttachment', 'No TRE attachment has ID %g.', id); end
-            obj.records(selected) = [];
-            obj.packing = [-1 -1 0];
+            obj = obj.retain(~selected);
         end
         function [inline, overflow] = areas(obj, capacity) %#codegen
             %AREAS - Keep a whole-record prefix inline and move its suffix
@@ -226,7 +306,11 @@ classdef (Hidden) TREStore
             for k = 1:numel(lengths), lengths(k) = 11+numel(obj.records(k).payload); end
             count = find(cumsum(lengths) > capacity, 1)-1;
             if isempty(count), count = numel(lengths); end
-            if obj.packing(1) >= 0, count = obj.packing(1); end
+            if obj.packing(1) >= 0
+                count = obj.packing(1);
+            else
+                count = min(count, obj.inlineLimit());
+            end
             inline = encode(obj.records(1:count), sum(lengths(1:count)));
             overflow = encode(obj.records(count+1:end), sum(lengths(count+1:end)));
         end
@@ -255,7 +339,8 @@ classdef (Hidden) TREStore
             if isempty(first), first = numel(lengths); end
             second = find(cumsum(lengths(first+1:end)) > capacity,1)-1;
             if isempty(second), second = numel(lengths)-first; end
-            last = first+second;
+            last = min(first + second, obj.inlineLimit());
+            first = min(first, last);
             extended = encode(obj.records(1:first),sum(lengths(1:first)));
             user = encode(obj.records(first+1:last),sum(lengths(first+1:last)));
             overflow = encode(obj.records(last+1:end),sum(lengths(last+1:end)));

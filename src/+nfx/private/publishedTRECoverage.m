@@ -23,6 +23,15 @@ function message = publishedTRECoverage(tag, payload) %#codegen
         case 'PIXMTA'
             message = ['Payload fields are checked; associated-image ' ...
                 'dimensions and band relationships are unverified.'];
+        case 'CSPROA'
+            [processing, ok] = nfx.CSPROA.deserialize(payload);
+            if ok, message = importedField(processing.validate()); end
+        case 'PIAIMC'
+            [image, ok] = nfx.PIAIMC.deserialize(payload);
+            if ok, message = importedField(image.validate()); end
+        case 'USE00A'
+            [usage, ok] = nfx.USE00A.deserialize(payload);
+            if ok, message = importedField(usage.validate()); end
         case 'CCINFA'
             [tre, ok] = nfx.CCINFA.deserialize(payload);
             if ok
@@ -35,4 +44,9 @@ function message = publishedTRECoverage(tag, payload) %#codegen
                 end
             end
     end
+end
+
+function message = importedField(report) %#codegen
+    message = '';
+    if ~report.complete, message = report.issues(1).message; end
 end

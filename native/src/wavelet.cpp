@@ -265,7 +265,7 @@ Shape plan_wavelet(Bytes input, std::size_t limit, Region region) {
           number(p + 28) == tile_width && !number(p + 32) && !number(p + 36) &&
           product(blocks(h.columns, tile_width), blocks(h.rows, tile_width)) <= 65535,
           "Unsupported JPEG2000 image or tile layout.");
-    check(h.precision == 8 || h.precision == 16, "Expected unsigned 8- or 16-bit samples.");
+    check(h.precision >= 8 && h.precision <= 16, "Expected unsigned 8- through 16-bit samples.");
     for (unsigned b = 0; b < bands; ++b) {
         const auto* c = components.data + 3 * b;
         check(c[0] == h.precision - 1 && c[1] == 1 && c[2] == 1,

@@ -14,7 +14,7 @@ function [value, ok, status] = indexNITF(data, includeHeaders) %#codegen
     if reader.ok, value.header.fdt = text; end
     [text, reader] = reader.text(80);
     if reader.ok, value.header.ftitle = text; end
-    reader = security(reader);
+    [reader, value.header.fsclsy, value.header.fsctlh] = security(reader);
     value.header.fsclas = 'U';
     [number, reader] = reader.integer(5);
     if reader.ok, value.header.fscop = number; end
@@ -134,9 +134,12 @@ function value = desEntry() %#codegen
         'header', nfx.DESHeader(), 'owner', '', 'item', 0);
 end
 
-function reader = security(reader) %#codegen
+function [reader, system, handling] = security(reader) %#codegen
     reader = reader.expect('U', 'classification');
-    reader = reader.expect(repmat(' ', 1, 166), 'security fields');
+    [system, reader] = reader.text(2);
+    reader = reader.expect(repmat(' ', 1, 11), 'security codewords');
+    [handling, reader] = reader.text(2);
+    reader = reader.expect(repmat(' ', 1, 151), 'remaining security fields');
 end
 
 function [entries, reader] = lengthTable(reader, hw, dw, minimum, hm, dm) %#codegen
@@ -195,7 +198,8 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
     if reader.ok, entry.header.tgtid = text; end
     [text, reader] = reader.text(80);
     if reader.ok, entry.header.iid2 = text; end
-    reader = security(reader); entry.header.isclas = 'U';
+    [reader, entry.header.isclsy, entry.header.isctlh] = security(reader);
+    entry.header.isclas = 'U';
     reader = reader.expect('0', 'image encryption');
     [text, reader] = reader.text(42);
     if reader.ok, entry.header.isorce = text; end
@@ -245,6 +249,7 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
     if ~reader.ok, return; end
     labels = repmat({''}, 1, bands); wavelengths = NaN(1, bands);
     categories = repmat(' ', bands, 6);
+    spellings = repmat(' ', bands, 6);
     for k = 1:bands
         [labels{k}, reader] = reader.text(2);
         [text, reader] = reader.text(6, false);
@@ -256,6 +261,7 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
                 reader = reader.fail('MalformedFile', 'Invalid ISUBCAT wavelength.');
             else
                 wavelengths(k) = number;
+                spellings(k, :) = text;
             end
         end
         reader = reader.expect('N   0', 'band filters or LUTs');
@@ -263,6 +269,7 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
     end
     entry.header.irepband = labels; entry.header.isubcat = wavelengths;
     entry.header.isubcat_text = categories;
+    entry.header = entry.header.restoreWavelengths(spellings);
     reader = reader.expect('0', 'ISYNC');
     [entry.layout.imode, reader] = reader.text(1, false);
     if reader.ok && ~lossless && ~any(strcmp(entry.layout.imode, {'B', 'F', 'T'}))
@@ -284,6 +291,11 @@ function [entry, reader] = imageHeader(data, location, index) %#codegen
             reader = reader.fail('UnsupportedFeature', ...
                 'Lossless JPEG requires 2-16 bit MONO B or 8-bit RGB P.');
             return
+        end
+    elseif strcmp(entry.layout.ic, 'C8')
+        if entry.layout.nbpp < 8 || entry.layout.nbpp > 16
+            reader = reader.fail('UnsupportedFeature', ...
+                'JPEG 2000 requires unsigned 8 through 16 bit samples.');
         end
     elseif ~any(entry.layout.nbpp == [8 16])
         reader = reader.fail('UnsupportedFeature', 'Only uint8/uint16 storage is supported.');
@@ -326,7 +338,8 @@ function [entry, reader] = textHeader(data, location, index) %#codegen
     if reader.ok, entry.header.txtdt = text; end
     [text, reader] = reader.text(80);
     if reader.ok, entry.header.txtitl = text; end
-    reader = security(reader); entry.header.tsclas = 'U';
+    [reader, entry.header.tsclsy, entry.header.tsctlh] = security(reader);
+    entry.header.tsclas = 'U';
     reader = reader.expect('0STA', 'text encryption/format');
     [entry.extended, reader] = readArea(reader, 9713);
     reader = reader.finish();
@@ -344,7 +357,8 @@ function [entry, reader] = desHeader(data, location, index) %#codegen
     if reader.ok, entry.header.desid = text; end
     [number, reader] = reader.integer(2, 1, 99);
     if reader.ok, entry.header.desver = number; end
-    reader = security(reader); entry.header.desclas = 'U';
+    [reader, entry.header.desclsy, entry.header.desctlh] = security(reader);
+    entry.header.desclas = 'U';
     overflow = strcmp(entry.header.desid, 'TRE_OVERFLOW');
     if reader.ok && overflow
         [entry.owner, reader] = reader.text(6);

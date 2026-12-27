@@ -25,8 +25,7 @@ classdef (Hidden) FileReader
                 [descriptor.frames, ~, ok, status] = nfx.internal.imageShape(entry);
                 if ~ok, status.index = k; return; end
                 [image, ok, status] = nfx.ImageSegment.restoreDeferred( ...
-                    descriptor, parts.imageRecords(k).records, ...
-                    parts.imageRecords(k).packing);
+                    descriptor, parts.imageStores(k));
                 if ~ok
                     status.scope = 'image'; status.index = k;
                     status.offset = entry.location.headerOffset;
@@ -45,10 +44,10 @@ classdef (Hidden) FileReader
                 end
                 images(end + 1) = image;
             end
-            tags = {parts.fileRecords.tag};
+            tags = {parts.fileStore.records.tag};
             pending = all(ismember({'MIMCSA','CAMSDA','MICIDA','TMINTA'}, tags));
             file = nfx.File.restoreRead(index.header, images, parts.texts, ...
-                parts.des, parts.fileRecords, pending, parts.filePacking);
+                parts.des, parts.fileStore, pending, parts.overflowLayout);
             file = file.readLimits(maxPixels, maxBytes, memoryWarningBytes);
             if pending, report = file.validateReadStructure();
             else, report = file.validate();
@@ -72,26 +71,21 @@ classdef (Hidden) FileReader
             %metadata - Decode owners and payloads after native indexing
             parts = emptyParts();
             used = false(1, numel(index.des));
-            pointers = [index.extended.overflow index.user.overflow];
-            [parts.fileRecords, used, ok, status, parts.filePacking] = ownerRecords( ...
+            [parts.fileStore, used, ok, status] = ownerStore( ...
                 data, index, index.extended, index.user, 'file', 0, used);
             if ~ok, parts = emptyParts(); return; end
-            parts.imageRecords = repmat(struct('records', ...
-                nfx.internal.emptyTRERecords(), 'packing', [-1 -1 0]), 1, numel(index.images));
+            parts.imageStores = repmat(nfx.internal.TREStore(), 1, numel(index.images));
             for k = 1:numel(index.images)
                 entry = index.images(k);
-                pointers = [pointers entry.extended.overflow entry.user.overflow]; %#ok<AGROW>
-                [records, used, ok, status, packing] = ownerRecords(data, index, ...
+                [store, used, ok, status] = ownerStore(data, index, ...
                     entry.extended, entry.user, 'image', k, used);
                 if ~ok, parts = emptyParts(); return; end
-                parts.imageRecords(k).records = records;
-                parts.imageRecords(k).packing = packing;
+                parts.imageStores(k) = store;
             end
             for k = 1:numel(index.texts)
                 entry = index.texts(k);
-                pointers(end + 1) = entry.extended.overflow;
                 absent = struct('offset', 0, 'length', 0, 'overflow', 0);
-                [records, used, ok, status, packing] = ownerRecords(data, index, ...
+                [store, used, ok, status] = ownerStore(data, index, ...
                     entry.extended, absent, 'text', k, used);
                 if ~ok, parts = emptyParts(); return; end
                 raw = segmentData(data, entry.location);
@@ -102,7 +96,7 @@ classdef (Hidden) FileReader
                         entry.location.dataOffset, 'text', k);
                     parts = emptyParts(); return
                 end
-                text = nfx.TextSegment.restoreRead(char(raw), entry.header, records, packing);
+                text = nfx.TextSegment.restoreRead(char(raw), entry.header, store);
                 if ~isequal(uint8(text.data), raw)
                     ok = false; status = failure('UnsupportedFeature', ...
                         'STA line endings are outside the NFX encoding.', ...
@@ -120,18 +114,12 @@ classdef (Hidden) FileReader
                             entry.location.headerOffset, 'des', k);
                         parts = emptyParts(); return
                     end
+                    parts.overflowLayout(end + 1) = struct('index', k, ...
+                        'owner', entry.owner, 'item', entry.item);
                 else
                     parts.des(end + 1) = restoreDES( ...
                         segmentData(data, entry.location), entry.header);
                 end
-            end
-            pointers = pointers(pointers ~= 0);
-            expected = numel(parts.des) + (1:numel(pointers));
-            if ~isequal(pointers, expected)
-                parts = emptyParts(); ok = false;
-                status = failure('UnsupportedFeature', ...
-                    'DES order is outside the supported NFX packing.', 0, 'file', 0);
-                return
             end
             status = nfx.internal.readStatus();
         end
@@ -157,7 +145,8 @@ classdef (Hidden) FileReader
             if ~ok, return; end
             images = nfx.ImageSegment.empty(1, 0); samples = 0;
             for k = 1:numel(index.images)
-                entry = index.images(k); records = parts.imageRecords(k).records;
+                entry = index.images(k); store = parts.imageStores(k);
+                records = store.records;
                 compression = nfx.JPEG2000.empty(1, 0);
                 jpeg = nfx.LosslessJPEG.empty(1, 0);
                 if ~strcmp(entry.layout.ic, 'C8') && any(strcmp({records.tag}, 'J2KLRA'))
@@ -175,7 +164,6 @@ classdef (Hidden) FileReader
                         [compression, pixels, ok, status] = nfx.JPEG2000.restoreRead( ...
                             segmentData(data, entry.location), entry, records, maxPixels - samples);
                         if ~ok, status.index = k; return; end
-                        records(strcmp({records.tag}, 'J2KLRA')) = [];
                     else
                         ok = false; status = failure('UnsupportedFeature', ...
                             'Compressed image decoding requires MATLAB host services.', ...
@@ -192,7 +180,7 @@ classdef (Hidden) FileReader
                 end
                 if ~ok, status.index = k; return; end
                 [image, ok, status] = nfx.ImageSegment.restoreRead( ...
-                    pixels, entry.header, records, compression, parts.imageRecords(k).packing, jpeg);
+                    pixels, entry.header, store, compression, jpeg);
                 if ~ok
                     status.scope = 'image'; status.index = k;
                     status.offset = entry.location.headerOffset; return
@@ -209,10 +197,10 @@ classdef (Hidden) FileReader
                 images(end + 1) = image;
                 samples = samples + numel(pixels);
             end
-            tags = {parts.fileRecords.tag};
+            tags = {parts.fileStore.records.tag};
             pending = all(ismember({'MIMCSA','CAMSDA','MICIDA','TMINTA'}, tags));
             file = nfx.File.restoreRead(index.header, ...
-                images, parts.texts, parts.des, parts.fileRecords, pending, parts.filePacking);
+                images, parts.texts, parts.des, parts.fileStore, pending, parts.overflowLayout);
             if resolve && ~pending
                 report = file.validate();
             else
@@ -234,9 +222,9 @@ classdef (Hidden) FileReader
 end
 
 function parts = emptyParts() %#codegen
-    parts = struct('fileRecords', nfx.internal.emptyTRERecords(), ...
-        'filePacking', [-1 -1 0], ...
-        'imageRecords', repmat(struct('records', nfx.internal.emptyTRERecords(), 'packing', [-1 -1 0]), 1, 0), ...
+    parts = struct('fileStore', nfx.internal.TREStore(), ...
+        'overflowLayout', nfx.internal.emptyOverflowLayout(), ...
+        'imageStores', nfx.internal.TREStore.empty(1, 0), ...
         'texts', nfx.TextSegment.empty(1, 0), 'des', nfx.DESSegment.empty(1, 0));
 end
 
@@ -265,9 +253,11 @@ function segment = restoreDES(data, header) %#codegen
     end
 end
 
-function [records, used, ok, status, packing] = ownerRecords( ...
+function [store, used, ok, status] = ownerStore( ...
         data, index, extended, user, owner, item, used) %#codegen
-    records = nfx.internal.emptyTRERecords(); offsets = zeros(1, 0);
+    store = nfx.internal.TREStore();
+    markings = store.overflowMarkings;
+    records = store.records; offsets = zeros(1, 0);
     names = {'XHD', 'UDHD'};
     if strcmp(owner, 'image'), names = {'IXSHD', 'UDID'};
     elseif strcmp(owner, 'text'), names = {'TXSHD', ''};
@@ -305,6 +295,10 @@ function [records, used, ok, status, packing] = ownerRecords( ...
                 areas(a).offset - 3, owner, item); return
         end
         used(pointer) = true; overflowArea = a;
+        % The codes belong to this metadata owner, even if it is copied
+        % into a new file or its overflow is assigned a different index.
+        markings.clsy = target.header.desclsy;
+        markings.ctlh = target.header.desctlh;
         overflow = segmentData(data, target.location);
         overflowOffset = target.location.dataOffset;
     end
@@ -323,7 +317,7 @@ function [records, used, ok, status, packing] = ownerRecords( ...
         end
     end
     packing(3) = double(overflowArea == 2);
-    store = nfx.internal.TREStore.fromSnapshots(records, packing);
+    store = nfx.internal.TREStore.fromSnapshots(records, packing, markings);
     if strcmp(owner, 'text')
         [expectedExtended, expectedOverflow] = store.areas(9713);
         expectedUser = zeros(1, 0, 'uint8'); overflowUser = false;

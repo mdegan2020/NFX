@@ -4,6 +4,30 @@ classdef JPEG2000BackendTest < NfxTest
         installation = {'missing', 'unloadable'}
     end
     methods (Test)
+        function intermediatePrecisionWithNoGateway(t, installation)
+            [bytes, expected] = literalWavelet(11, 'EPJE');
+            path = fullfile(t.folder, 'eleven.ntf');
+            putBytes(path, bytes);
+            stageGateways(t, installation);
+            [file, ok, s] = nfx.File.read(path, IndexImages=true);
+            t.assertTrue(ok, s.message);
+            [loaded, ok, s] = file.readAll();
+            t.assertTrue(ok, s.message);
+            t.verifyEqual(loaded.images.data, expected);
+            t.verifyEqual(file.images.readRegion(Rows=[4 7]), expected(4:7, :));
+            for backend = ["mex" "native"]
+                [failed, ok, s] = file.readAll(JPEG2000Backend=backend);
+                t.verifyFalse(ok);
+                t.verifyEqual(s.code, 'MissingDependency');
+                t.verifyFalse(failed.images.pixelsLoaded);
+                [chip, ok, s] = file.images.readRegion( ...
+                    Rows=[4 7], JPEG2000Backend=backend);
+                t.verifyFalse(ok);
+                t.verifyEqual(s.code, 'MissingDependency');
+                t.verifyEmpty(chip);
+            end
+        end
+
         function unavailableBinariesAreNotDecoderFailures(t, installation)
             stageGateways(t, installation);
             verifyUnavailable(t);

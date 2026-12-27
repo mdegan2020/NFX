@@ -32,7 +32,7 @@ function [retained, workspace, samples, encoded, groups] = imageReadMemory(image
             components = 0;
             decoder = decoders(min(k, numel(decoders)));
             if strcmp(h.ic, 'C8')
-                backend = nfx.internal.waveletBackend(decoder.jpeg2000Backend);
+                backend = nfx.internal.waveletBackend(decoder.jpeg2000Backend, false, h.nbpp);
                 dimensions = [h.nrows h.ncols image.number_bands];
                 if strcmp(backend, 'native')
                     wavelet(k, :) = dimensions;

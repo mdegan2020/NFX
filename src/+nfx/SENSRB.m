@@ -119,6 +119,8 @@ classdef (Sealed) SENSRB < nfx.TRE
     end
     properties (Access = private)
         seriesLayout = struct('type', {}, 'first', {}, 'count', {})
+        recordCounts = zeros(1, 0)
+        numericForms = struct('index', {}, 'encoded', {}, 'original', {})
     end
     methods (Static)
         function [obj, ok, status] = deserialize(data) %#codegen
@@ -174,6 +176,13 @@ classdef (Sealed) SENSRB < nfx.TRE
             end
             [obj, reader] = readSensorPayload( ...
                 records(1).payload, 'G', 'DEG', false);
+            % Z.4.9.2-3 limit the size of each instance, but do not
+            % require a producer to fill every available byte. Validate
+            % references and uncertainty indices at the supplied breaks.
+            counts = zeros(1, numel(records));
+            counts(1) = numel(obj.time_stamped_data);
+            checked = records;
+            checked(1).payload = reader.data;
             for k = 2:numel(records)
                 if ~reader.ok
                     break
@@ -184,11 +193,19 @@ classdef (Sealed) SENSRB < nfx.TRE
                     reader = reader.fail(child.code, child.message);
                     break
                 end
+                counts(k) = numel(part.time_stamped_data);
+                if counts(k) == 0
+                    reader = reader.fail('InvalidContinuation', ...
+                        'A continuation must carry time-stamped samples.');
+                    break
+                end
+                checked(k).payload = child.data;
                 obj.time_stamped_data = ...
                     [obj.time_stamped_data part.time_stamped_data];
             end
             if reader.ok
-                [encoded, report] = encodeSensor(obj, obj.seriesLayout);
+                if numel(records) > 1, obj.recordCounts = counts; end
+                [encoded, report] = encodeSensor(obj, obj.seriesLayout, obj.recordCounts);
                 if ~report.valid
                     reader = reader.fail('InvalidMetadata', ...
                         report.issues(1).message);
@@ -197,10 +214,13 @@ classdef (Sealed) SENSRB < nfx.TRE
                         'Sensor instances do not form one encoded group.');
                 else
                     for k = 1:numel(records)
-                        if ~isequal(encoded(k).payload, records(k).payload)
+                        if ~isequal(encoded(k).payload, checked(k).payload)
                             reader = reader.fail('NoncanonicalPayload', ...
                                 'Sensor data or continuation context differs.');
                             break
+                        elseif ~isequal(checked(k).payload, records(k).payload)
+                            obj.numericForms(end + 1) = struct('index', k, ...
+                                'encoded', checked(k).payload, 'original', records(k).payload);
                         end
                     end
                 end
@@ -208,7 +228,7 @@ classdef (Sealed) SENSRB < nfx.TRE
             ok = reader.ok;
             if ok
                 [groups, uncertainties, layout] = mergeSensorSeries( ...
-                    obj.time_stamped_data, obj.uncertainty_data);
+                    obj.time_stamped_data, obj.uncertainty_data, numel(records) > 1);
                 obj.time_stamped_data = groups;
                 obj.uncertainty_data = uncertainties;
                 obj.seriesLayout = layout;
@@ -317,15 +337,23 @@ classdef (Sealed) SENSRB < nfx.TRE
         end
         function report = validate(obj) %#codegen
             %VALIDATE - Check fields, relationships and physical record limits
-            [~,report] = encodeSensor(obj, obj.seriesLayout);
+            [~,report] = encodeSensor(obj, obj.seriesLayout, obj.recordCounts);
         end
         function value = physicalRecords(obj) %#codegen
             %PHYSICALRECORDS - Serialize the ordered continuation group
             %   VALUE is a row of tag/payload structs. Each payload fits
             %   the standard limit. Subsequent records retain the required
             %   reference and position fields and carry excess time series.
-            [value,report] = encodeSensor(obj, obj.seriesLayout);
+            [value,report] = encodeSensor(obj, obj.seriesLayout, obj.recordCounts);
             requireValid(report);
+            % Preserve alternate number spellings only for unchanged bytes.
+            for k = 1:numel(obj.numericForms)
+                form = obj.numericForms(k);
+                if form.index <= numel(value) && ...
+                        isequal(value(form.index).payload, form.encoded)
+                    value(form.index).payload = form.original;
+                end
+            end
         end
         function value = payload(obj) %#codegen
             %PAYLOAD - Serialize metadata that fits one physical SENSRB
@@ -415,7 +443,7 @@ classdef (Sealed) SENSRB < nfx.TRE
 
 end
 
-function [records,report] = encodeSensor(obj, layout) %#codegen
+function [records,report] = encodeSensor(obj, layout, counts) %#codegen
     %encodeSensor - Validate and serialize a complete logical sensor record
     report = newReport('STDI-0002 Appendix Z SENSRB 2.3');
     records = repmat(struct('tag','SENSRB','payload',zeros(1,0,'uint8')),1,0);
@@ -778,8 +806,9 @@ function [records,report] = encodeSensor(obj, layout) %#codegen
     minimalPrefix = [uint8('NNNN') parts{5} parts{6} uint8('NNNN00')];
     uncertainty = zeros(1,3+32*numel(obj.uncertainty_data),'uint8');
     suffix = [pixels uncertainty additional];
-    [series, origins] = restoreSensorSeries(series, layout);
-    [records,map,valid] = packSensorSeries(prefix,suffix,minimalPrefix,series);
+    [series, origins, matched] = restoreSensorSeries(series, layout);
+    if ~matched, counts = zeros(1, 0); end
+    [records,map,valid] = packSensorSeries(prefix,suffix,minimalPrefix,series,counts);
     for k = 1:numel(map)
         origin = origins(map(k).source);
         map(k).source = origin.source;
@@ -1033,19 +1062,33 @@ function [value,report] = encodeAdditional(input,report) %#codegen
     end
 end
 
-function [records,map,valid] = packSensorSeries(prefix,suffix,minimalPrefix,groups) %#codegen
+function [records,map,valid] = packSensorSeries(prefix,suffix,minimalPrefix,groups,counts) %#codegen
     %packSensorSeries - Split only whole pairs using actual encoded byte sizes
     records = repmat(struct('tag','SENSRB','payload',zeros(1,0,'uint8')),1,0);
     map = repmat(struct('source',0,'first',0,'count',0,'group',0),1,0);
     valid = numel(prefix)+2+numel(suffix) <= 99985;
     if ~valid, return; end
+    ends = cumsum(counts);
+    if ~isempty(ends)
+        % Edits to other modules or geodetic settings can alter widths.
+        % Only reuse a partition if every group still fits its record.
+        start = 1;
+        for k = 1:numel(ends)
+            bytes = numel(minimalPrefix) + 10;
+            if k == 1, bytes = numel(prefix) + 2 + numel(suffix); end
+            for j = start:ends(k), bytes = bytes + 7 + numel(groups(j).data); end
+            if bytes > 99985, ends = zeros(1, 0); break; end
+            start = ends(k) + 1;
+        end
+    end
     first = true; chunks = zeros(1,0,'uint8'); count = 0;
     for k = 1:numel(groups)
         at = 1; data = groups(k).data;
         while at <= size(data,2)
             available = 99985-numel(prefix)-2-numel(suffix)-numel(chunks)-7;
             take = min([size(data,2)-at+1 9999 floor(available/size(data,1))]);
-            if take < 1 || count == 99
+            atBreak = ~isempty(ends) && k > ends(numel(records) + 1);
+            if take < 1 || count == 99 || atBreak
                 records(end+1) = struct('tag','SENSRB','payload',[prefix uint8(sprintf('%02.0f',count)) chunks suffix]);
                 first = false; prefix = minimalPrefix; suffix = uint8('00000000');
                 chunks = zeros(1,0,'uint8'); count = 0;

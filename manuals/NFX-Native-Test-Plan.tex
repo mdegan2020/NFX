@@ -170,10 +170,10 @@ fixtures. Retain a mathematical sample reference for full resolution.
 Compare crops with a separate full-grid decode at each reduced level.}
 \caseplan{NT-09}{Plan geometry and truncation}
   {Construct 37 by 2051 RGB at 8 bits, 1027 by 47 monochrome at 16
-   bits and 32-square monochrome at 8 bits. Exercise every truncated
-   prefix of the small input and mutations of the SIZ fields.}
-  {The valid plans return the full source shape. The supplied invalid
-   prefixes and changed geometry are rejected.}
+   and 32-square monochrome at 8. Test each truncated small prefix and
+   SIZ edits. Decode 37 by 1031 pairs of bands at 9 through 15 bits.}
+  {Valid shapes and full-resolution values match the generator.
+   Truncated prefixes and inconsistent geometry fail.}
 \caseplan{NT-10}{Mixed batches}
   {Submit all three inputs together with 1, 2, 4 and 8 requested
    threads. Use the sum of the destination element counts. Decrease

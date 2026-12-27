@@ -27,11 +27,12 @@ def jpeg2000(pixels, rows, cols, bits, encoder, profile, header):
                1.1, 1.2, 1.3, 1.5, 1.7, 2, 2.3, 2.8, 3.5]
     ratios = ",".join([f"{bits / x:.12g}" for x in targets] + ["1"])
     with tempfile.TemporaryDirectory() as tmp:
-        raw = Path(tmp) / "plane.raw"
+        # PGM MAXVAL communicates non-byte-aligned component precision.
+        raw = Path(tmp) / "plane.pgm"
         stream = Path(tmp) / "plane.j2k"
-        raw.write_bytes(pixels)
+        raw.write_bytes(f"P5\n{cols} {rows}\n{(1 << bits) - 1}\n".encode("ascii") + pixels)
         subprocess.run([
-            encoder, "-i", raw, "-o", stream, "-F", f"{cols},{rows},1,{bits},u",
+            encoder, "-i", raw, "-o", stream,
             "-r", ratios, "-n", "6", "-t", "1024,1024", "-mct", "0", "-PLT",
             "-p", "RLCP" if epje else "LRCP", "-GuardBits", "2",
             "-C", "External test image", *(["-TP", "R"] if epje else []),
@@ -39,7 +40,7 @@ def jpeg2000(pixels, rows, cols, bits, encoder, profile, header):
         data = stream.read_bytes()
 
     # Emit the profile capability and tile length table independently.
-    if data[:8] != bytes.fromhex("ff4fff5100290000"):
+    if data[:8] != bytes.fromhex("ff4fff5100290000") or data[42] != bits - 1:
         raise ValueError("Unexpected JPEG 2000 SIZ")
     pos = 2
     while data[pos:pos + 2] != b"\xff\x90":
@@ -193,7 +194,7 @@ def make_image(segment, index, spec, encoder):
         prefix = mask_table(h, bits, fill, chunks, padded) if masked else b""
         data = prefix + b"".join(chunks)
     else:
-        raw = b"".join(sample(r, c, 0).to_bytes(bits // 8, "big")
+        raw = b"".join(sample(r, c, 0).to_bytes(size, "big")
                        for r in range(rows) for c in range(cols))
         data = jpeg2000(raw, rows, cols, bits, encoder, profile, h)
     segment["Data"].size = len(data)
@@ -240,6 +241,7 @@ def main():
         files.append(make_file(folder / "wavelet.ntf", [
             (97, 131, 1, 16, "NPJE"), (89, 109, 1, 8, "EPJE"),
             (43, 1031, 1, 16, "NPJE"), (1025, 45, 1, 8, "EPJE"),
+            (45, 1031, 1, 11, "NPJE"), (1025, 47, 1, 11, "EPJE"),
         ], args.encoder))
     if args.cjpeg:
         files.append(make_file(folder / "predictive.ntf", [

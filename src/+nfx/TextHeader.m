@@ -10,6 +10,8 @@ classdef TextHeader
         txtalvl {mustBeMetadata(txtalvl, 0, 998, 1), mustBeFinite} = 0 % Attachment level
         txtdt {mustBeAscii(txtdt, 14)} = '' % Origination UTC or unknown pairs
         txtitl {mustBeAscii(txtitl, 80)} = '' % Optional title
+        tsclsy {mustBeAscii(tsclsy, 2)} = '' % Classification system
+        tsctlh {mustBeAscii(tsctlh, 2)} = '' % Control and handling code
         tsclas {mustBeAscii(tsclas, 1)} = '' % Explicit U classification
     end
     properties (Constant)
@@ -27,6 +29,8 @@ classdef TextHeader
             if isfield(options, 'txtdt'), obj.txtdt = options.txtdt; end
             if isfield(options, 'txtitl'), obj.txtitl = options.txtitl; end
             if isfield(options, 'tsclas'), obj.tsclas = options.tsclas; end
+            if isfield(options, 'tsclsy'), obj.tsclsy = options.tsclsy; end
+            if isfield(options, 'tsctlh'), obj.tsctlh = options.tsctlh; end
         end
         function report = validate(obj) %#codegen
             %VALIDATE - Check text metadata without changing it
@@ -34,6 +38,7 @@ classdef TextHeader
             reference = 'JBP 2025.1, Table 5.17-1';
             report = addIssue(report, ~validDate(obj.txtdt), 'Date', 'txtdt', ...
                 'Supply CCYYMMDDhhmmss UTC, with -- for unknown pairs.', reference);
+            report = markingReport(report, obj.tsclsy, obj.tsctlh);
             report = addIssue(report, ~strcmp(obj.tsclas, 'U'), 'UnsupportedClassification', ...
                 'tsclas', 'Supply an explicit U classification.', reference);
         end
@@ -47,7 +52,7 @@ classdef TextHeader
             requireValid(validate(obj));
             value = [uint8('TE') textField(obj.textid, 7) ...
                 decimalField(obj.txtalvl, 3, 0, false) textField(obj.txtdt, 14) ...
-                textField(obj.txtitl, 80) uint8('U') textField('', 166) uint8('0STA') ...
+                textField(obj.txtitl, 80) unclassifiedBytes(obj.tsclsy, obj.tsctlh) uint8('0STA') ...
                 extensionBytes(extensions, overflow, 9713)];
         end
     end

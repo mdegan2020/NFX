@@ -213,10 +213,10 @@ classdef SensorSeriesReadTest < NfxTest
             bad(2).payload = bad(2).payload(1:end-1);
             rejectGroup(t, bad, 'TruncatedPayload');
             rejectGroup(t, [records(1) records(1)], 'MissingContext');
-            % A syntactically valid continuation cannot be appended to a
-            % short first record whose samples fit in one instance.
-            rejectGroup(t, [fixtureSensor().physicalRecords() records(2)], ...
-                'InvalidContinuation');
+            % An empty continuation supplies no samples to the group.
+            bad = records;
+            bad(2).payload = [records(2).payload(1:96) uint8('0000000000')];
+            rejectGroup(t, bad, 'InvalidContinuation');
         end
 
         function invalidSensorMetadataAndContext(t)

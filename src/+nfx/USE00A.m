@@ -63,6 +63,9 @@ classdef (Sealed) USE00A < nfx.TRE
         sun_az {mustBeMetadata(sun_az, ...
             0, 999.9, 0)} = NaN
     end
+    properties (Access = private)
+        importedSingleLimit = NaN
+    end
     methods
         function obj = USE00A(options) %#codegen
             arguments
@@ -141,8 +144,15 @@ classdef (Sealed) USE00A < nfx.TRE
                 'Supply a value fitting the encoded precision.', reference);
             report = addIssue(report, obj.sun_az > 359.9 && obj.sun_az ~= 999.9, ...
                 'Metadata', 'sun_az', 'Use an azimuth below 360 degrees or 999.9 for unknown.', reference);
-            report = addIssue(report, obj.n_seg == 1 && ~isnan(obj.max_lp_seg), ...
-                'Metadata', 'max_lp_seg', 'MAX_LP_SEG is blank for a single segment.', reference);
+            if obj.n_seg == 1 && ~isnan(obj.max_lp_seg)
+                if obj.max_lp_seg == obj.importedSingleLimit
+                    report = importWarning(report, 'max_lp_seg', ...
+                        'Preserved an imported MAX_LP_SEG for a single segment.');
+                else
+                    report = addIssue(report, true, 'Metadata', 'max_lp_seg', ...
+                        'MAX_LP_SEG is blank for a single segment.', reference);
+                end
+            end
             payloadLength = 3 + ...
                 5 + ...
                 1 + ...
@@ -224,7 +234,10 @@ classdef (Sealed) USE00A < nfx.TRE
             if reader.ok, obj.n_seg = value; end
             [value, reader] = reader.number(6, 1, 999999, ...
                 true, true);
-            if reader.ok, obj.max_lp_seg = value; end
+            if reader.ok
+                obj.max_lp_seg = value;
+                if obj.n_seg == 1, obj.importedSingleLimit = value; end
+            end
             reader = reader.literal('            ');
             [value, reader] = reader.number(5, -90, 999.9, ...
                 false, false);

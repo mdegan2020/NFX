@@ -65,6 +65,9 @@ classdef (Sealed) PIAIMC < nfx.TRE
         iproj {mustBeAscii(iproj, 2)} = '' % IPROJ metadata
         sattrack {mustBeAscii(sattrack, 8)} = '' % SATTRACK metadata
     end
+    properties (Access = private)
+        importedZeroTrack = false
+    end
     methods
         function obj = PIAIMC(options) %#codegen
             arguments
@@ -161,8 +164,13 @@ classdef (Sealed) PIAIMC < nfx.TRE
                 valid = str2double(track(1:4)) >= 1 && ...
                     str2double(track(5:8)) >= 1;
             end
-            report = addIssue(report, ~valid, ...
-                'Metadata', 'sattrack', 'Supply four-digit path and row numbers or blank.', reference);
+            if obj.importedZeroTrack && strcmp(track, '00000000')
+                report = importWarning(report, 'sattrack', ...
+                    'Preserved an imported zero path and row in SATTRACK.');
+            else
+                report = addIssue(report, ~valid, 'Metadata', 'sattrack', ...
+                    'Supply four-digit path and row numbers or blank.', reference);
+            end
             payloadLength = 3 + ...
                 1 + ...
                 12 + ...
@@ -264,7 +272,10 @@ classdef (Sealed) PIAIMC < nfx.TRE
             [value, reader] = reader.text(2, true, false);
             if reader.ok, obj.iproj = value; end
             [value, reader] = reader.text(8, true, false);
-            if reader.ok, obj.sattrack = value; end
+            if reader.ok
+                obj.sattrack = value;
+                obj.importedZeroTrack = strcmp(value, '00000000');
+            end
             [obj, ok, status] = finishTREDecode( ...
                 obj, reader, nfx.PIAIMC());
         end

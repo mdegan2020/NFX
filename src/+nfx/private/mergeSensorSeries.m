@@ -1,4 +1,4 @@
-function [merged, uncertainties, layout] = mergeSensorSeries(groups, uncertainties) %#codegen
+function [merged, uncertainties, layout] = mergeSensorSeries(groups, uncertainties, split) %#codegen
     %mergeSensorSeries - Consolidate validated chunks into logical type groups
     merged = groups([]);
     layout = repmat(struct('type', '', 'first', 0, 'count', 0), ...
@@ -25,7 +25,8 @@ function [merged, uncertainties, layout] = mergeSensorSeries(groups, uncertainti
             'first', first, 'count', numel(group.time_stamp_time));
     end
     if numel(merged) == numel(groups)
-        layout = layout([]); return
+        if ~split, layout = layout([]); end
+        return
     end
     for k = 1:numel(uncertainties)
         uncertainties(k).uncertainty_first_type = remapIndex( ...

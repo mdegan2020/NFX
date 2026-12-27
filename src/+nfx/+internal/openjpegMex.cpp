@@ -310,7 +310,7 @@ mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& all
         throw Failure("nfx:OpenJPEGResourceLimit", "Decoded samples exceed MaxPixels.");
     product(samples, sizeof(OPJ_INT32));
     const auto precision = image->comps[0].prec;
-    require(precision == 8 || precision == 16, "Expected 8/16-bit components.");
+    require(precision >= 8 && precision <= 16, "Expected 8- through 16-bit components.");
     for (size_t band = 0; band < bands; ++band) {
         const auto& c = image->comps[band];
         require(c.dx == 1 && c.dy == 1 && c.x0 == 0 && c.y0 == 0 &&
@@ -344,8 +344,8 @@ mxArray* dispatch(int inputs, const mxArray* arguments[], Allocator& allocator) 
         require(inputs == 1, "info takes no additional inputs.");
         return mxCreateString(opj_version());
     }
-    if (operation == "regions") {
-        require(inputs == 1, "regions takes no additional inputs.");
+    if (operation == "regions" || operation == "extendedPrecision") {
+        require(inputs == 1, "Capability queries take no additional inputs.");
         return mxCreateLogicalScalar(true);
     }
     if (operation == "region") {

@@ -20,6 +20,9 @@ independent reference corpus and reproducible public API benchmarks.
 | `TREDeserializeTest`, `TREInspectionTest` | Concrete byte round trips, malformed payloads and selectors, scalar missing results, stable IDs and order, nested wrappers, SENSRB continuations, independent copies, bounded display, and exact uint64 metadata |
 | `ReaderIndexTest`, `NativePixelReaderTest` | Independent literal headers, source bounds, optional fields, B/F/T native samples, partial blocks and malformed layouts |
 | `NativeReaderTest` | Decoder selection, MATLAB fallback, native parity, byte order, geometry, padding, argument validation and failure atomicity. Pass `NativeReader=true` for MEX tests. |
+| `CommercialInteropTest`, `FileReadTest` | Unclassified marking bytes, matching SECURA copies, legacy CSPROA, PIAIMC and USE00A warnings, cloud imagery and interleaved overflow |
+| `SensorInteropTest` | Early module-12 boundaries, alternate numeric spellings, exact replay, edits and invalid continuations |
+| `WaveletInteropTest` | Encoder-independent C8 packets, 8–16 bit decode, layer placement, region reads, unsupported variants and memory estimates |
 | `JPEG2000BackendTest` | Automatic routing with missing, unloadable or incompatible binaries, explicit backend diagnostics, full and regional reads, and failure after a decoder has been selected |
 | `NativeWaveletTest` | Mixed NPJE/EPJE segment reads, edge tiles, budgets, failure order and exact snapshots. Pass `NativeReader=true, OpenJPEG=encoder`. |
 | `LosslessJPEGTest` | C5 SOF3, all 15 precisions and seven predictors, RGB, restart markers, point transforms, malformed data, deferred reads and exact rewrites |

@@ -311,8 +311,8 @@ Compiler rejected & Check Windows architecture and the selected compiler
 short name. Verify that the SDK and CMake components are installed.\\
 Linker cannot replace MEX & Unload the adapter in other MATLAB sessions.
 Rebuild after each process releases the file.\\
-\code{MissingDependency} & Check the required binary and version. For a
-source check, explicitly request MATLAB.\\
+\code{MissingDependency} & Check the version and rebuild older adapters
+for 9--15 bit C8. Use MATLAB to test the source path.\\
 Unexpected decode error & Reproduce with the same input and explicit
 decoder. A corrupt codestream should still fail.\\
 \bottomrule

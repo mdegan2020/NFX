@@ -258,6 +258,14 @@ again to obtain current offsets. Coordinate concurrent access externally.
 
 ## Supported content
 
+NFX supports unclassified headers. File, image, text and DES headers can
+retain a two-letter classification system and a simple control and handling
+code. For example, inspect `file.header.fsclsy` and `file.header.fsctlh`.
+A handling code needs a system. Codes requiring additional fields, including
+`CH` and `##`, and other populated security fields are outside this subset.
+`MarkingsUnchecked` sets `metadata_complete=false` because NFX does not
+interpret the markings or establish permission to share a file.
+
 The [additional TRE guide](TRE_SUPPORT.md) lists the newer concrete schemas.
 SECURA retains document bytes and validates its envelope, but external
 security-document validation remains incomplete. Such files expose
@@ -273,7 +281,10 @@ Pushbroom and Whiskbroom records may omit module 10 while retaining level 8.
 first-seen order; time/value pairs retain their original order, including
 duplicate timestamps. Module-12 uncertainty references address the merged
 groups. Separate logical SENSRB attachments remain separate, and the image's
-raw physical `tre_records` are unchanged.
+raw physical `tre_records` are unchanged. A producer can end a valid record
+before the 99,985-byte SENSRB payload limit. NFX preserves those boundaries
+and supported signed, padded or exponential numeric representations.
+Continuation context, counts and field widths are still checked.
 
 | Content | Reading behavior |
 | --- | --- |
@@ -285,7 +296,7 @@ raw physical `tre_records` are unchanged.
 | Generic DESs | Exact payload and supported subheader bytes; no semantic claim about arbitrary registered data |
 | GLAS/GFM DESs | Typed CSATTB, CSEPHB, CSSFAB and CSCSDB layouts already supported by the writer |
 | Predictive JPEG | Single-frame C5 and M5 MONO B and RGB P with embedded Huffman tables |
-| JPEG2000 | Existing lossless NPJE/EPJE C8 output, including single motion frames |
+| JPEG2000 | Lossless NPJE/EPJE C8 with uniform 8–16 bit unsigned samples, including single motion frames |
 | Collections | Original-resolution NC and single-frame C8 MIE collections, explicit members, manifests, quick looks and unavailable blocks |
 
 Lengths, counts, conditional headers and source bounds are checked before
@@ -296,9 +307,22 @@ representations defined by Appendix P, Table P-9a. Its counts and dimension
 fields remain strict. Decoding produces editable numeric coordinates;
 untouched attached records retain the original coordinate formatting.
 Imported metadata retains its original extended/user/overflow partition
-until attachments change. One overflow area per owner is supported; generic
-DESs precede overflow DESs in owner order. Unsupported layouts and conflicting
-fields produce a diagnostic instead of silently dropping or repairing data.
+until attachments change. One overflow area per owner is supported. Imported
+overflow DESs may be interleaved with ordinary DESs. NFX retains their order
+and markings for unchanged layouts and recomputes references after edits.
+Overflow markings belong to the TRE owner. Copying or replacing an image
+or copying a text segment carries its overflow codes into the new file.
+This also applies to motion blocks and quicklooks. The planner restores
+the original partition after reassembling unchanged timing and catalog
+records, even when the producer moved a small record into overflow.
+After edits, surviving marked attachments stay in overflow. New records
+after that boundary share the overflow DES and its codes. Removing all
+marked attachments releases the codes for that area. Review markings
+again after editing.
+Band wavelengths can keep their original six-byte numeric formatting.
+See [commercial metadata](TRE_SUPPORT.md#commercial-metadata) for the limited
+import exceptions that produce warnings. Unsupported layouts and conflicting
+fields produce a diagnostic.
 
 TRE payloads, generic DES payloads and untouched compressed codestreams are
 preserved. Native significant pixels, exact `uint64` timing, and metadata at
@@ -466,6 +490,21 @@ pixels, as both operations discard the encoding snapshot and mask.
 
 ## JPEG2000
 
+The C8 reader accepts one original NPJE or EPJE J2KLRA anywhere in the image
+TRE sequence. Imported streams use uniform unsigned precision from 8 through
+16 bits. Eight-bit samples return as `uint8`. Higher precisions return as
+`uint16` with the original numeric values and stored NBPP. New compression
+still uses the full width of the input class.
+
+The [supported profile](prototypes/openjpeg/README.md#implemented-configuration)
+uses 20 layers and five decompositions. The reader permits different positive
+layer targets, with the first 19 in nondecreasing order. The final target can
+differ from the achieved rate. COMRAT must agree with the stored rate rounded
+or truncated to tenths. The supported QCD layout uses two
+guard bits and the nominal reversible exponent for each subband or one
+additional range bit (ITU-T T.800, Table E.1 and section E.2). Tile, packet
+and profile checks still apply.
+
 When pixels are requested, `JPEG2000Backend='auto'` selects the first
 compatible decoder in this order. The same choices apply to
 `nfx.JPEG2000.decode(data, Backend=...)`.
@@ -481,6 +520,8 @@ compatible decoder in this order. The same choices apply to
 Selection checks whether the binary loads, reports the expected version
 and supports the requested operation. An older OpenJPEG 2.5.4 adapter
 can still decode full images even if it lacks the region operation.
+For 9–15 bits, automatic selection skips gateways without extended precision
+support. Rebuild the gateway to enable native decoding at those precisions.
 An absent, unloadable or incompatible adapter is skipped in automatic
 mode. Choose `'native'` to require either compatible compiled decoder,
 or `'mex'` to require the original OpenJPEG adapter. File and segment
@@ -560,8 +601,12 @@ collection definitions. A missing required file is different from a declared
 Collection reading restores local templates, camera/layer/interval/block
 relationships and timing. It binds all files before checking inherited
 metadata and model relationships, then checks the reconstructed plan.
-Edit the collection and replan to refresh inherited metadata. Changing a
-bound `File` directly invalidates its captured collection context.
+NFX keeps the producer's `FILEnnn` list boundaries and markings when
+regenerating filenames if membership is unchanged and each list fits.
+If the lists must be rebuilt and their markings differ, validation reports
+`ManifestMarkings`. Edit the collection and replan to refresh inherited
+metadata. Changing a bound `File` directly invalidates its captured
+collection context.
 
 ### Process one block or frame at a time
 

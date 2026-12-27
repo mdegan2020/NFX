@@ -61,7 +61,7 @@ classdef ReaderMetadataTest < NfxTest
             filename = fullfile(t.folder, 'sensor.ntf'); file.write(filename);
             [parts, ok, status] = readMetadata(readBytes(filename));
             t.assertTrue(ok, status.message);
-            records = parts.imageRecords.records;
+            records = parts.imageStores.records;
             t.verifyEqual([records.id], [1 2 2 3 4]);
             t.verifyEqual({records.payload}, {image.tre_records.payload});
             [decoded, ok, status] = nfx.SENSRB.deserializeRecords(records(2:3));
@@ -81,8 +81,8 @@ classdef ReaderMetadataTest < NfxTest
             bytes = readBytes(filename);
             [parts, ok, status] = readMetadata(bytes);
             t.assertTrue(ok, status.message);
-            t.verifyEqual({parts.fileRecords.payload}, {file.tre_records.payload});
-            t.verifyEqual({parts.imageRecords.records.payload}, {image.tre_records.payload});
+            t.verifyEqual({parts.fileStore.records.payload}, {file.tre_records.payload});
+            t.verifyEqual({parts.imageStores.records.payload}, {image.tre_records.payload});
             [index, ok] = nfx.internal.indexNITF(bytes); t.assertTrue(ok);
             t.verifyLessThan(index.user.offset, index.extended.offset);
             t.verifyLessThan(index.images.user.offset, index.images.extended.offset);
@@ -96,7 +96,7 @@ classdef ReaderMetadataTest < NfxTest
             [parts, ok, status] = readMetadata(bytes);
             t.verifyFalse(ok); t.verifyEqual(status.code, badEnvelope.code);
             t.verifyEqual(status.scope, 'image');
-            t.verifyEmpty(parts.imageRecords);
+            t.verifyEmpty(parts.imageStores);
         end
 
         function ownerPlacementAndOrphanContinuationAreChecked(t)
@@ -151,7 +151,7 @@ classdef ReaderMetadataTest < NfxTest
             bytes(index.images.extended.offset + 12) = uint8('X');
             [parts, ok, status] = readMetadata(bytes);
             t.verifyFalse(ok); t.verifyEqual(status.code, 'MalformedFile');
-            t.verifyEmpty(parts.imageRecords);
+            t.verifyEmpty(parts.imageStores);
             frame = fixtureDecodableTRE('J2KLRA').bytes();
             [~, ok, status] = readMetadata(recordFile([frame frame], false));
             t.verifyFalse(ok); t.verifySubstring(status.message, 'Duplicate');
@@ -195,9 +195,9 @@ function [parts, ok, status] = readMetadata(bytes)
 end
 
 function records = allRecords(parts)
-    records = parts.fileRecords;
-    for k = 1:numel(parts.imageRecords)
-        records = [records parts.imageRecords(k).records]; %#ok<AGROW>
+    records = parts.fileStore.records;
+    for k = 1:numel(parts.imageStores)
+        records = [records parts.imageStores(k).records]; %#ok<AGROW>
     end
 end
 

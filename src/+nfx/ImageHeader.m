@@ -33,6 +33,8 @@ classdef ImageHeader
         tgtid {mustBeAscii(tgtid,17)} = '' % Supplied registered target ID and country
         iid2 {mustBeAscii(iid2, 80)} = '' % Optional image title
         isorce {mustBeAscii(isorce, 42)} = '' % Optional source description
+        isclsy {mustBeAscii(isclsy, 2)} = '' % Classification system
+        isctlh {mustBeAscii(isctlh, 2)} = '' % Control and handling code
         isclas {mustBeAscii(isclas, 1)} = '' % Explicit classification choice
         irep {mustBeAscii(irep, 8)} = '' % MONO, RGB, or MULTI
         icat {mustBeAscii(icat, 8)} = '' % Caller-supplied image category
@@ -83,6 +85,7 @@ classdef ImageHeader
         commentCount = 0
         bandRepresentations = cell(1,0)
         bandWavelengths = zeros(1,0)
+        wavelengthFields = repmat(' ', 0, 6)
         bandCategories = repmat(' ', 0, 6)
     end
     methods
@@ -107,6 +110,8 @@ classdef ImageHeader
             if isfield(options, 'iid2'), obj.iid2 = options.iid2; end
             if isfield(options, 'isorce'), obj.isorce = options.isorce; end
             if isfield(options, 'isclas'), obj.isclas = options.isclas; end
+            if isfield(options, 'isclsy'), obj.isclsy = options.isclsy; end
+            if isfield(options, 'isctlh'), obj.isctlh = options.isctlh; end
             if isfield(options, 'irep'), obj.irep = options.irep; end
             if isfield(options, 'icat'), obj.icat = options.icat; end
             if isfield(options, 'pjust'), obj.pjust = options.pjust; end
@@ -247,6 +252,7 @@ classdef ImageHeader
                 'Supply an image identifier containing letters, digits, spaces, underscores or colons.', reference);
             report = addIssue(report, ~validDate(obj.idatim), 'Date', 'idatim', ...
                 'Supply CCYYMMDDhhmmss UTC; unknown two-digit parts use --.', reference);
+            report = markingReport(report, obj.isclsy, obj.isctlh);
             report = addIssue(report, ~strcmp(obj.isclas, 'U'), 'UnsupportedClassification', ...
                 'isclas', 'This candidate requires an explicit U (unclassified).', reference);
             report = addIssue(report, obj.nrows < 1 || obj.nrows > 99999999, ...
@@ -275,9 +281,10 @@ classdef ImageHeader
             mono = strcmp(obj.irep, 'MONO');
             rgb = strcmp(obj.irep, 'RGB');
             multi = strcmp(obj.irep, 'MULTI');
-            quality = strcmp(obj.irep, 'NODISPLY') && strcmp(obj.icat, 'PIXQUAL');
+            quality = strcmp(obj.irep, 'NODISPLY') && ...
+                any(strcmp(obj.icat, {'PIXQUAL', 'CLOUD'}));
             report = addIssue(report, ~(mono || rgb || multi || quality), 'Representation', ...
-                'irep', 'Select MONO, RGB, MULTI, or NODISPLY for PIXQUAL.', reference);
+                'irep', 'Select MONO, RGB, MULTI, or NODISPLY for PIXQUAL or CLOUD.', reference);
             report = addIssue(report, (mono && obj.bandCount ~= 1) || ...
                 (rgb && obj.bandCount ~= 3) || (multi && obj.bandCount < 2), ...
                 'RepresentationBands', 'irep', 'MONO requires one band; RGB three; MULTI at least two.', reference);
@@ -343,7 +350,7 @@ classdef ImageHeader
             area = extensionBytes(extensions, overflow, 99985);
             value = [uint8(obj.im) textField(obj.iid1, 10) ...
                 textField(obj.idatim, 14) textField(obj.tgtid, 17) textField(obj.iid2, 80) ...
-                uint8('U') textField('', 166) uint8('0') textField(obj.isorce, 42) ...
+                unclassifiedBytes(obj.isclsy, obj.isctlh) uint8('0') textField(obj.isorce, 42) ...
                 decimalField(obj.nrows, 8, 0, false) decimalField(obj.ncols, 8, 0, false) ...
                 uint8(obj.pvtype) textField(obj.irep, 8) textField(obj.icat, 8) ...
                 decimalField(obj.abpp, 2, 0, false) textField(obj.pjust, 1) textField(obj.icords, 1)];
@@ -359,7 +366,13 @@ classdef ImageHeader
             for k = 1:obj.bandCount
                 categories = obj.isubcat_text;
                 wavelength = uint8(categories(k, :));
-                if ~isnan(wavelengths(k)), wavelength = bandDecimal(wavelengths(k),6); end
+                if ~isnan(wavelengths(k))
+                    wavelength = bandDecimal(wavelengths(k), 6);
+                    if k <= size(obj.wavelengthFields, 1) && ...
+                            str2double(obj.wavelengthFields(k, :)) == wavelengths(k)
+                        wavelength = uint8(obj.wavelengthFields(k, :));
+                    end
+                end
                 bandBytes(13*k-12:13*k) = [textField(labels{k}, 2) wavelength uint8('N   0')];
             end
             value = [value bandBytes uint8('0') uint8(obj.imode) ...
@@ -368,6 +381,21 @@ classdef ImageHeader
                 decimalField(obj.nbpp, 2, 0, false) decimalField(obj.idlvl, 3, 0, false) ...
                 decimalField(obj.ialvl, 3, 0, false) decimalField(obj.iloc(1), 5, 0, false) ...
                 decimalField(obj.iloc(2), 5, 0, false) uint8('1.0 ') extensionBytes(user,userOverflow,99985) area];
+        end
+    end
+    methods (Hidden)
+        function obj = restoreWavelengths(obj, fields) %#codegen
+            %restoreWavelengths - Keep left-aligned decimal ISUBCAT spellings
+            fields = metadataRows(fields, 6, 99999, false);
+            for k = 1:size(fields, 1)
+                value = deblank(fields(k, :));
+                if ~isempty(value) && (any((value < '0' | value > '9') ...
+                        & value ~= '.') || nnz(value == '.') > 1 || ...
+                        value(1) == '.' || value(end) == '.')
+                    fields(k, :) = ' ';
+                end
+            end
+            obj.wavelengthFields = fields;
         end
     end
     methods (Access = ?nfx.ImageSegment)
@@ -396,9 +424,9 @@ classdef ImageHeader
                 obj.comrat = captured.comrat;
             end
         end
-        function obj = withJPEG2000(obj,comrat)
+        function obj = withJPEG2000(obj, comrat, precision)
             %withJPEG2000 - Derive compressed fields from a verified snapshot
-            obj.ic = 'C8'; obj.comrat = comrat;
+            obj.ic = 'C8'; obj.comrat = comrat; obj.nbpp = precision;
         end
     end
     methods (Access = {?nfx.File, ?nfx.ImageSegment})

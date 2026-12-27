@@ -27,6 +27,9 @@ function [number, word, reader] = readSensorField( ...
         if reader.ok
             [encoded, valid] = sensField( ...
                 number, '', index, geo, angle, dynamic);
+            if valid && info.format ~= 'I'
+                reader = reader.sensorSpelling(encoded, info.format, number);
+            end
         end
     end
     if reader.ok && (~valid || ~isequal(encoded, ...

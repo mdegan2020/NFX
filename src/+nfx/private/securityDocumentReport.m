@@ -1,5 +1,5 @@
-function report = securityDocumentReport(records, fileDate) %#codegen
-    %securityDocumentReport - Check copied dates and expose schema limits
+function report = securityDocumentReport(records, fileDate, system, handling) %#codegen
+    %securityDocumentReport - Check copied fields and expose schema limits
     report = newReport('STDI-0002-1 Appendix AI');
     queue = nfx.internal.emptyTRERecords();
     for k = 1:numel(records)
@@ -18,6 +18,14 @@ function report = securityDocumentReport(records, fileDate) %#codegen
                 ~strcmp(tre.fdattim, fileDate), 'SecurityFileDate', ...
                 'SECURA.fdattim', 'SECURA FDATTIM must match the file FDT.', ...
                 report.scope);
+            % A standalone wrapper has no associated owner yet.
+            if nargin == 4
+                expected = [unclassifiedBytes(system, handling) zeros(1, 40, 'uint8')];
+                report = addIssue(report, ~isequal(tre.secflds, expected), ...
+                    'SecurityOwnerFields', 'SECURA.secflds', ...
+                    'SECURA SECFLDS must match its owner security fields and fill.', ...
+                    report.scope);
+            end
             report = mergeReport(report, unverifiedSecurityDocument(), '');
         end
     end

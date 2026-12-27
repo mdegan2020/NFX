@@ -96,9 +96,9 @@ the same time. A legal field value does not guarantee a legal file.}
 \toprule
 \thd{Field or structure}&\thd{Acceptance condition}\\
 \midrule
-Security and directory&Explicit U for unclassified content. At least
-one image, text or DES. At most 999 of each, including any automatic
-overflow DESs. No graphics or reserved extension segments.\\
+Security and directory&Explicit U. Support simple CLSY and CTLH
+codes. Require at least one image, text or DES and at most 999 of each
+including overflow. No graphics or reserved extension segments.\\
 File and image lengths&At most 999,999,999,998 bytes per file and
 999,999 bytes for its header. Image data at most 9,999,999,998
 bytes per segment and image subheader at most 999,998 bytes.\\
@@ -145,8 +145,9 @@ modified file, image or attachment must have its result retained.}
   {A file shall accept a file header, supported images, standard text,
    data extensions and legal metadata. It shall preserve the order of
    members of each segment kind. Counts, stored lengths, directory
-   fields and complexity shall derive from current content. Unsupported
-   security markings and segment kinds shall fail explicitly.}
+   fields and complexity shall derive from current content. NFX shall
+   preserve supported markings, flag unverified codes, check SECURA
+   copies and reject unsupported security fields and segment kinds.}
 \req{MAT-02}{Layout}
   {An image shall accept a dense, real \code{uint8} or \code{uint16}
    array in row, column, band and frame order. Still image representations
@@ -182,9 +183,10 @@ separate from the position of a physical record on the wire.}
    one-based occurrence or ID and return an independent value. An absent
    occurrence shall allow a default scalar with a false success flag.}
 \req{MAT-07}{Physical storage and unknown tags}
-  {NFX shall derive extension areas and overflow DES references without
-   splitting a physical TRE. A well-framed unknown TRE shall retain its
-   tag and raw payload for inspection, removal or generic rewriting.
+  {NFX shall preserve interleaved overflow placement and recompute
+   pointers on edits. Overflow shall move whole TREs. An unknown TRE with
+   valid framing shall retain its tag and raw payload for inspection,
+   removal or generic rewriting.
    Recognized malformed content shall not be silently accepted as
    unknown. Incomplete semantic coverage shall be visible to the caller.}
 \req{MAT-08}{Payload semantics}
@@ -194,11 +196,11 @@ separate from the position of a physical record on the wire.}
    arrays shall each contain twenty values. Binary engineering data
    shall preserve its serialized bytes.}
 \req{MAT-09}{SENSRB}
-  {The writer shall partition overflowing module 12 time series into
-   consecutive physical instances with the required continuation fields.
-   The reader shall reassemble a logical series per type, retaining
-   the original sample order and duplicate timestamps. Removing a
-   logical attachment shall remove the entire continuation group.}
+  {NFX shall split module 12 at the 99,985-byte payload and count
+   limits, retaining required continuation fields. It shall accept earlier
+   valid splits, preserve unchanged wire forms and regroup samples by type
+   in wire order including duplicates. Removing one logical attachment
+   shall remove all its physical records.}
 \req{MAT-10}{Model consistency}
   {RSM sections, domains, adjustment and error data shall obey supported
    association and dimensional constraints. Typed GLAS/GFM extensions
@@ -253,10 +255,10 @@ when product-specific metadata is required.}
 \req{MAT-16}{Compression}
   {Image compression shall support the documented lossless NPJE and
    EPJE configurations through the Windows CLI or optional OpenJPEG MEX.
-   NFX shall derive the original J2KLRA and rate metadata and check
-   codestream consistency. Pixel replacement shall discard stale codec
-   snapshots. A loaded C5 or M5 image shall support unchanged rewriting
-   through its original encoded bytes.}
+   NFX shall derive J2KLRA and rate metadata on encoding and check
+   them on import. It shall read supported unsigned 8--16 bit C8 and
+   retain the original layer record position. Pixel edits shall discard
+   stale snapshots. Unchanged C5 and M5 shall retain encoded bytes.}
 \req{MAT-17}{Masked imagery}
   {The reader shall handle supported BMR and TMR combinations, omitted
    M5 blocks, justified fill values and flagged pad pixels. A logical
@@ -404,7 +406,7 @@ owns profile policy. The core checks the supplied geometry and the
 destinations before decoding work starts.}
 \req{NAT-06}{Wavelet input}
   {The wavelet planner shall check raw JPEG2000 framing, SIZ, common
-   unsigned component precision, unit sampling, zero origins, supported
+   unsigned precision of 8--16 bits, unit sampling, zero origins,
    1024-square tiling and bounded tile count. It shall return the full
    source shape. The requested output shape shall derive from the
    resolved region.}
@@ -502,22 +504,22 @@ and outcomes in the test record.
 \trace{SYS-03}{MT-02, MT-13, NT-03}{StorageShapeTest, InteroperabilityTest}
 \trace{SYS-04}{MT-03, MT-09, NT-06}{UnknownTRETest, ReaderRobustnessTest}
 \trace{SYS-05}{MT-09, NT-01, NT-13}{CoderKitTest, NativeReaderTest}
-\trace{MAT-01}{MT-01, MT-03}{CompositionTest, SegmentCountTest}
+\trace{MAT-01}{MT-01, MT-03}{CompositionTest, SegmentCountTest, CommercialInteropTest}
 \trace{MAT-02}{MT-01, MT-14}{LayoutTest, WriterTest, ReaderScaleTest}
 \trace{MAT-03}{MT-02, MT-12}{ABPPTest, DeferredWriteTest}
 \trace{MAT-04}{MT-01, MT-02}{HeaderTest, ImageBandFieldsTest}
 \trace{MAT-05}{MT-01, MT-07}{ContainerTest, SensorDESHeaderTest}
 \trace{MAT-06}{MT-03}{TREInspectionTest, TREDeserializeTest}
-\trace{MAT-07}{MT-03, MT-13}{UnknownTRETest, OverflowTest}
+\trace{MAT-07}{MT-03, MT-13}{UnknownTRETest, OverflowTest, FileReadTest}
 \trace{MAT-08}{MT-04, MT-05}{GeoSDELoopTest, MITOCALayoutTest, AdditionalTRETest}
-\trace{MAT-09}{MT-05}{SensorContinuationTest, SensorSeriesReadTest, SensorVelocityCompatibilityTest}
+\trace{MAT-09}{MT-05}{SensorContinuationTest, SensorSeriesReadTest, SensorInteropTest, SensorVelocityCompatibilityTest}
 \trace{MAT-10}{MT-06, MT-07, MT-08}{RSMSetTest, GLASFileTest, FrameContextTest}
 \trace{MAT-11}{MT-09, MT-13}{FileReadTest, DeferredReadTest}
 \trace{MAT-12}{MT-09, MT-12}{DeferredReadTest, DeferredWriteTest}
 \trace{MAT-13}{MT-09, MT-12}{ImageIndexTest, DeferredWriteTest}
 \trace{MAT-14}{MT-10, MT-11, MT-12}{ImageRegionTest, WaveletRegionTest}
 \trace{MAT-15}{MT-12, MT-16}{ImageIndexTest, ReaderToolsTest}
-\trace{MAT-16}{MT-10, MT-11, MT-13}{OpenJPEGTest, OpenJPEGMexTest, LosslessJPEGTest}
+\trace{MAT-16}{MT-10, MT-11, MT-13}{OpenJPEGTest, OpenJPEGMexTest, WaveletInteropTest, LosslessJPEGTest}
 \trace{MAT-17}{MT-10, NT-07}{MaskedJPEGTest, NativePixelReaderTest}
 \trace{MAT-18}{MT-06, MT-07, MT-08}{SNIPProfileTest, ReaderAcceptanceTest}
 \trace{MAT-19}{MT-01, MT-12, MT-14}{FileSystemTest, DeferredWriteTest}

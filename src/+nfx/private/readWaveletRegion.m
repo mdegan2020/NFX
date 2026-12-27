@@ -20,8 +20,9 @@ function [pixels, ok, status] = readWaveletRegion(source, snapshot, area, option
         status.code = 'MalformedFile';
         status.message = 'Invalid JPEG2000 image size or tile count.'; return
     end
-    backend = nfx.internal.waveletBackend(decoder.jpeg2000Backend, true);
-    if (strcmp(backend, 'native') && ~nfx.internal.hasNativeReader()) || ...
+    backend = nfx.internal.waveletBackend(decoder.jpeg2000Backend, true, precision);
+    if strcmp(backend, 'unavailable') || ...
+            (strcmp(backend, 'native') && ~nfx.internal.hasNativeReader()) || ...
             (strcmp(backend, 'mex') && ~nfx.internal.hasOpenJPEGRegions())
         status.code = 'MissingDependency';
         status.message = 'Rebuild the requested JPEG2000 MEX for region support.';
@@ -48,13 +49,13 @@ function [pixels, ok, status] = readWaveletRegion(source, snapshot, area, option
         if ~strcmp(status.code, 'OK'), return; end
     end
     [decoded, ok, child] = nfx.internal.decodeJPEG2000(data, backend, ...
-        decoder.jpeg2000Threads, options.MaxPixels, region);
+        decoder.jpeg2000Threads, options.MaxPixels, region, precision);
     if ~ok
         status.code = child.code; status.message = child.message; return
     end
     if ~isequal(size(decoded, 1:3), ...
             [area(2)-area(1)+1 area(4)-area(3)+1 dimensions(3)]) || ...
-            ~isa(decoded, sprintf('uint%d', precision)) || ndims(decoded) > 3
+            ~isa(decoded, sprintf('uint%d', 8 * ceil(precision / 8))) || ndims(decoded) > 3
         ok = false;
         status.code = 'MalformedFile';
         status.message = 'JPEG2000 decoded samples disagree with the requested region.';
@@ -162,7 +163,7 @@ function warnBuffers(spec, encoded, scratch)
     values = (area(2)-area(1)+1) * (area(4)-area(3)+1) * dims(3);
     workspace = nfx.internal.waveletMemory(dims, strcmp(spec.backend, 'native'), spec.threads);
     nfx.internal.warnMemory(encoded + scratch + workspace + ...
-        values * spec.precision / 8, spec.threshold);
+        values * ceil(spec.precision / 8), spec.threshold);
 end
 
 function checkShape(info, spec)

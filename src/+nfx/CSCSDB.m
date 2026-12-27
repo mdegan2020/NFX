@@ -146,6 +146,8 @@ classdef (Sealed) CSCSDB < nfx.SensorDES
             if isfield(options,'assoc_elem_uuid'), obj.assoc_elem_uuid = options.assoc_elem_uuid; end
             if isfield(options,'desver'), obj.desver = options.desver; end
             if isfield(options,'desclas'), obj.desclas = options.desclas; end
+            if isfield(options,'desclsy'), obj.desclsy = options.desclsy; end
+            if isfield(options,'desctlh'), obj.desctlh = options.desctlh; end
             if isfield(options,'cov_version_date'), obj.cov_version_date = options.cov_version_date; end
             if isfield(options,'cores'), obj.cores = options.cores; end
             if isfield(options,'focal_length_cal'), obj.focal_length_cal = options.focal_length_cal; end

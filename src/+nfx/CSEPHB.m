@@ -133,6 +133,8 @@ classdef (Sealed) CSEPHB < nfx.SensorDES
             if isfield(options,'assoc_elem_uuid'), obj.assoc_elem_uuid = options.assoc_elem_uuid; end
             if isfield(options,'desver'), obj.desver = options.desver; end
             if isfield(options,'desclas'), obj.desclas = options.desclas; end
+            if isfield(options,'desclsy'), obj.desclsy = options.desclsy; end
+            if isfield(options,'desctlh'), obj.desctlh = options.desctlh; end
             if isfield(options,'qual_flag_eph'), obj.qual_flag_eph = options.qual_flag_eph; end
             if isfield(options,'interp_type_eph'), obj.interp_type_eph = options.interp_type_eph; end
             if isfield(options,'interp_order_eph'), obj.interp_order_eph = options.interp_order_eph; end

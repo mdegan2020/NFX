@@ -41,9 +41,12 @@ behavior. Replacing or editing pixels also drops the encoding and its derived
 TRE. Metadata edits retain it; incompatible block dimensions or justification
 fail validation. Attached files retain their value snapshots.
 
-The generated J2KLRA appears last in `tre_records`, with reserved ID zero. It is
-derived metadata, excluded from `tre_ids`/`tre_tags`, and cannot be independently
-removed. User TRE attachments retain their IDs, order and removal behavior.
+New compression puts J2KLRA last in `tre_records`. An imported J2KLRA
+may appear between other TREs. In both cases its reserved ID is zero.
+It is derived metadata, excluded from `tre_ids`/`tre_tags`, and cannot be
+removed independently. User TRE attachments retain their IDs and order.
+The [reader](../../READING.md#jpeg2000) also accepts supported codestreams
+with 9–15 bits per component and other layer targets.
 
 ## Implemented configuration
 

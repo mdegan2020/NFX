@@ -173,6 +173,8 @@ classdef (Sealed) CSSFAB < nfx.SensorDES
             if isfield(options,'assoc_elem_uuid'), obj.assoc_elem_uuid = options.assoc_elem_uuid; end
             if isfield(options,'desver'), obj.desver = options.desver; end
             if isfield(options,'desclas'), obj.desclas = options.desclas; end
+            if isfield(options,'desclsy'), obj.desclsy = options.desclsy; end
+            if isfield(options,'desctlh'), obj.desctlh = options.desctlh; end
             if isfield(options,'sensor_type'), obj.sensor_type = options.sensor_type; end
             if isfield(options,'band_type'), obj.band_type = options.band_type; end
             if isfield(options,'band_wavelength'), obj.band_wavelength = options.band_wavelength; end

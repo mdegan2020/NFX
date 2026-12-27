@@ -25,7 +25,7 @@ classdef File
     end
     properties (Dependent, SetAccess = private)
         images % Image snapshots with resolved display levels
-        des % Explicit DES snapshots followed by derived TRE_OVERFLOW segments
+        des % All DES snapshots in output order, including TRE_OVERFLOW
         tre_ids % File-level logical attachment IDs
         tre_tags % File-level logical attachment tags
         tre_records % File-level physical record snapshots
@@ -38,6 +38,7 @@ classdef File
         headerValue
         imageValues
         desValues
+        overflowLayout = nfx.internal.emptyOverflowLayout()
         store
         contextPending = false
         contextIsBound = false
@@ -108,14 +109,14 @@ classdef File
             end
         end
     end
-    methods (Static, Access = {?nfx.internal.FileReader, ?nfx.internal.CollectionReader})
-        function obj = restoreRead(header, images, texts, des, records, pending, packing) %#codegen
+    methods (Static, Access = ?nfx.internal.FileReader)
+        function obj = restoreRead(header, images, texts, des, store, ...
+                pending, overflowLayout) %#codegen
             %restoreRead - Assemble independently validated imported snapshots
-            if nargin < 6, pending = false; end
-            if nargin < 7, packing = [-1 -1 0]; end
             obj = nfx.File(header=header); obj.contextPending = pending;
             obj.imageValues = images; obj.texts = texts; obj.desValues = des;
-            obj.store = nfx.internal.TREStore.fromSnapshots(records, packing);
+            obj.overflowLayout = overflowLayout;
+            obj.store = store;
         end
     end
     methods (Access = {?nfx.internal.FileReader, ?nfx.internal.CollectionReader})
@@ -132,7 +133,21 @@ classdef File
                     options.MaxPixels, options.MaxBytes, options.MemoryWarningBytes);
             end
         end
-        function template = copyLimits(obj, template)
+        function template = collectionTemplate(obj)
+            %collectionTemplate - Keep local metadata while the planner
+            % recreates collection definitions, images and file lists.
+            records = obj.store.records;
+            derived = {'MIMCSA','CAMSDA','MICIDA','TMINTA','MTIMFA'};
+            keepRecords = ~ismember({records.tag}, derived);
+            keep = true(1, numel(obj.texts));
+            for k = 1:numel(obj.texts)
+                keep(k) = ~startsWith(obj.texts(k).header.textid, 'FILE');
+            end
+            template = nfx.File(header=obj.header);
+            template.texts = obj.texts(keep);
+            template.desValues = obj.desValues;
+            template.overflowLayout = obj.overflowLayout;
+            template.store = obj.store.retain(keepRecords, obj.store);
             template = template.readLimits(obj.readMaxPixels, obj.readMaxBytes, ...
                 obj.readMemoryWarningBytes);
         end
@@ -1043,17 +1058,13 @@ classdef File
         end
     end
     methods (Access = ?nfx.MIECollection)
-        function hint = treLayout(obj, filename) %#codegen
-            %treLayout - Capture owner partitions without retaining pixels
-            item = obj.store.layoutHint();
-            hint = struct('filename', filename, 'file', item, ...
-                'images', repmat(item, 1, numel(obj.imageValues)));
-            for k = 1:numel(obj.imageValues)
-                hint.images(k) = treLayout(obj.imageValues(k));
-            end
-        end
         function obj = restoreTRELayout(obj, hint) %#codegen
-            %restoreTRELayout - Restore partitions for unchanged owner bytes
+            %restoreTRELayout - Reunite derived records with their owners
+            if nargin < 2
+                obj.store = obj.store.restoreLayout();
+                return
+            end
+            % Pre-M11 MAT collections stored placement by filename.
             obj.store = obj.store.restoreLayout(hint.file);
             for k = 1:min(numel(obj.imageValues), numel(hint.images))
                 obj.imageValues(k) = restoreTRELayout( ...
@@ -1347,11 +1358,12 @@ classdef File
             [h.xhd, h.udhd, excess, overflowUser] = obj.store.modelAreas(99985);
             h.xhdlofl = 0; h.udhofl = 0;
             if ~isempty(excess)
+                markings = obj.store.overflowMarkings;
                 if overflowUser
-                    plan.des(end+1) = nfx.DESSegment.overflow(excess, 'UDHD', 0);
+                    plan.des(end+1) = nfx.DESSegment.overflow(excess, 'UDHD', 0, markings);
                     h.udhofl = numel(plan.des);
                 else
-                    plan.des(end+1) = nfx.DESSegment.overflow(excess, 'XHD', 0);
+                    plan.des(end+1) = nfx.DESSegment.overflow(excess, 'XHD', 0, markings);
                     h.xhdlofl = numel(plan.des);
                 end
             end
@@ -1360,13 +1372,14 @@ classdef File
             h.lish = zeros(1, h.numi);
             h.li = zeros(1, h.numi);
             for k = 1:h.numi
-                [plan.imageAreas(k).data, plan.imageUserAreas(k).data, excess, overflowUser] = areas(plan.images(k));
+                [plan.imageAreas(k).data, plan.imageUserAreas(k).data, ...
+                    excess, overflowUser, markings] = areas(plan.images(k));
                 if ~isempty(excess)
                     if overflowUser
-                        plan.des(end+1) = nfx.DESSegment.overflow(excess, 'UDID', k);
+                        plan.des(end+1) = nfx.DESSegment.overflow(excess, 'UDID', k, markings);
                         plan.imageUserOverflow(k) = numel(plan.des);
                     else
-                        plan.des(end+1) = nfx.DESSegment.overflow(excess, 'IXSHD', k);
+                        plan.des(end+1) = nfx.DESSegment.overflow(excess, 'IXSHD', k, markings);
                         plan.imageOverflow(k) = numel(plan.des);
                     end
                 end
@@ -1376,13 +1389,17 @@ classdef File
             h.ltsh = zeros(1, h.numt);
             h.lt = zeros(1, h.numt);
             for k = 1:h.numt
-                [plan.textAreas(k).data, excess] = areas(obj.texts(k));
+                [plan.textAreas(k).data, excess, markings] = areas(obj.texts(k));
                 if ~isempty(excess)
-                    plan.des(end+1) = nfx.DESSegment.overflow(excess, 'TXSHD', k);
+                    plan.des(end+1) = nfx.DESSegment.overflow(excess, 'TXSHD', k, markings);
                     plan.textOverflow(k) = numel(plan.des);
                 end
                 h.ltsh(k) = obj.texts(k).ltsh;
                 h.lt(k) = obj.texts(k).lt;
+            end
+            if ~isempty(obj.overflowLayout)
+                [h, plan] = placeOverflow(h, plan, obj.overflowLayout, ...
+                    numel(obj.desValues));
             end
             h.numdes = numel(plan.des);
             h.ldsh = zeros(1, h.numdes);
@@ -1445,6 +1462,51 @@ classdef File
             clear cleanup
         end
     end
+end
+
+function [h, plan] = placeOverflow(h, plan, layout, explicit) %#codegen
+    % Restore the imported DES order after deriving all owner pointers.
+    % Removing an overflow collapses its slot. New segments follow the
+    % surviving imports in their normal insertion order.
+    count = numel(plan.des);
+    order = zeros(1, count);
+    placed = false(1, count);
+    removed = 0;
+    for k = 1:numel(layout)
+        hint = layout(k);
+        index = 0;
+        switch hint.owner
+            % At most one overflow per owner. Repacking may switch from
+            % the user area to the extended area or vice versa.
+            case {'XHD', 'UDHD'}
+                index = max(h.xhdlofl, h.udhofl);
+            case {'IXSHD', 'UDID'}
+                if hint.item <= h.numi
+                    index = max(plan.imageOverflow(hint.item), ...
+                        plan.imageUserOverflow(hint.item));
+                end
+            case 'TXSHD'
+                if hint.item <= h.numt, index = plan.textOverflow(hint.item); end
+        end
+        if index == 0
+            removed = removed + 1;
+            continue
+        end
+        % The original slot followed (index - k) explicit segments.
+        slot = min(hint.index - k, explicit) + k - removed;
+        order(slot) = index;
+        placed(index) = true;
+    end
+    order(order == 0) = find(~placed);
+    plan.des = plan.des(order);
+    % A zero pointer stays zero. Positive pointers follow their new DESs.
+    remap = zeros(1, count + 1);
+    remap(1 + order) = 1:count;
+    h.xhdlofl = remap(1 + h.xhdlofl);
+    h.udhofl = remap(1 + h.udhofl);
+    plan.imageOverflow = remap(1 + plan.imageOverflow);
+    plan.imageUserOverflow = remap(1 + plan.imageUserOverflow);
+    plan.textOverflow = remap(1 + plan.textOverflow);
 end
 
 function positions = displayPositions(images) %#codegen

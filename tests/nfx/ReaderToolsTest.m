@@ -54,6 +54,33 @@ classdef ReaderToolsTest < NfxTest
             t.verifyEqual(nnz(changes.Decision == "missing"), 2);
         end
 
+        function effectiveDecoderUsesStoredPrecision(t)
+            [raw, ~, stream] = literalWavelet(11);
+            [file, ok, status] = nfx.internal.FileReader.readBytes(raw);
+            t.assertTrue(ok, status.message);
+            tests = fileparts(fileparts(mfilename('fullpath')));
+            t.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(tests, 'performance')));
+            % Simulate a resolver that can accelerate only 8 or 16 bits.
+            folder = fullfile(t.folder, '+nfx', '+internal');
+            mkdir(folder);
+            putBytes(fullfile(folder, 'waveletBackend.m'), uint8(sprintf([ ...
+                'function name = waveletBackend(~, ~, bits)\n' ...
+                'if nargin < 3 || any(bits == [8 16]), name = ''native'';\n' ...
+                'else, name = ''matlab''; end\nend\n'])));
+            t.applyFixture(matlab.unittest.fixtures.PathFixture(t.folder));
+            job = struct('mode', "all", 'profiles', {{'NPJE'}}, ...
+                'backend', "auto", 'bytes', numel(stream), 'loaded', true);
+            [name, staged] = ReaderPerformanceTest.decoder(job, file);
+            t.verifyEqual(name, "matlab");
+            t.verifyEqual(staged, numel(stream));
+            job.mode = "region";
+            job.image = file.images;
+            [name, staged] = ReaderPerformanceTest.decoder(job, []);
+            t.verifyEqual(name, "matlab");
+            t.verifyEqual(staged, numel(stream));
+        end
+
         function compareLikeWithLike(t)
             row = struct('Mode', "region", 'Digest', "sample", 'Machine', "host", ...
                 'MATLAB', "release", 'Profile', "NC", 'Backend', "auto", ...

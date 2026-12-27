@@ -61,6 +61,7 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
             14, 0, 86399.99999999, 0, false);
         if reader.ok
             obj.start_time = value;
+            reader = reader.sensorSpelling(sensNumber(value, 14, 'N'), 'N', value);
         end
         [value, reader] = reader.text(8, true, false);
         if reader.ok
@@ -70,6 +71,7 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
             14, 0, 86399.99999999, 0, false);
         if reader.ok
             obj.end_time = value;
+            reader = reader.sensorSpelling(sensNumber(value, 14, 'N'), 'N', value);
         end
         [value, reader] = reader.number( ...
             2, 0, 99, 1, false);
@@ -264,7 +266,10 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
         if reader.ok && ~any(count == [0 2 4 5 6 8])
             reader = reader.fail('InvalidCount', 'Invalid transform count.');
         end
-        [values, reader] = reader.numbers(count, 12);
+        values = zeros(1, count);
+        for k = 1:count
+            [values(k), reader] = readSampleNumber(reader, 12, 'E');
+        end
         if reader.ok
             obj.transform_param = values;
         end
@@ -461,17 +466,17 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
         points(k).p_range = zeros(1, number);
         for j = 1:number
             [points(k).p_row(j), reader] = ...
-                reader.number(8, -Inf, Inf);
+                readSampleNumber(reader, 8, 'N');
             [points(k).p_column(j), reader] = ...
-                reader.number(8, -Inf, Inf);
+                readSampleNumber(reader, 8, 'N');
             [points(k).p_latitude(j), reader] = ...
-                reader.dashed(10, -90, 90);
+                readSampleNumber(reader, 10, 'L', true);
             [points(k).p_longitude(j), reader] = ...
-                reader.dashed(11, -180, 180);
+                readSampleNumber(reader, 11, 'O', true);
             [points(k).p_elevation(j), reader] = ...
-                reader.dashed(6, -Inf, Inf);
+                readSampleNumber(reader, 6, 'N', true);
             [points(k).p_range(j), reader] = ...
-                reader.dashed(8, 0, Inf);
+                readSampleNumber(reader, 8, 'N', true);
         end
     end
     if reader.ok
@@ -498,7 +503,7 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
             values.numeric = zeros(1, number);
         end
         for j = 1:number
-            [groups(k).time_stamp_time(j), reader] = reader.number(12);
+            [groups(k).time_stamp_time(j), reader] = readSampleNumber(reader, 12, 'N');
             [numeric, word, reader] = readSensorField( ...
                 reader, type, geo, angle, true);
             if reader.ok
@@ -537,8 +542,8 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
             values.numeric = zeros(1, number);
         end
         for j = 1:number
-            [groups(k).pixel_reference_row(j), reader] = reader.number(8);
-            [groups(k).pixel_reference_column(j), reader] = reader.number(8);
+            [groups(k).pixel_reference_row(j), reader] = readSampleNumber(reader, 8, 'N');
+            [groups(k).pixel_reference_column(j), reader] = readSampleNumber(reader, 8, 'N');
             [numeric, word, reader] = readSensorField( ...
                 reader, type, geo, angle, true);
             if reader.ok
@@ -561,7 +566,7 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
     for k = 1:count
         [uncertainties(k).uncertainty_first_type, reader] = reader.text(11);
         [uncertainties(k).uncertainty_second_type, reader] = reader.text(11);
-        [number, reader] = reader.number(10);
+        [number, reader] = readSampleNumber(reader, 10, 'E');
         first = uncertainties(k).uncertainty_first_type;
         second = uncertainties(k).uncertainty_second_type;
         if all(second == '-')
@@ -591,4 +596,17 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
         obj.additional_parameter_data = parameters;
     end
     reader = reader.finish();
+end
+
+function [number, reader] = readSampleNumber(reader, width, format, optional) %#codegen
+    %readSampleNumber - Replay the value in the writer's spelling
+    if nargin > 3 && optional
+        [number, reader] = reader.dashed(width, -Inf, Inf);
+    else
+        [number, reader] = reader.number(width);
+    end
+    if reader.ok && isfinite(number)
+        [encoded, valid] = sensNumber(number, width, format);
+        if valid, reader = reader.sensorSpelling(encoded, format, number); end
+    end
 end

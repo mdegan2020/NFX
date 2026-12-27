@@ -23,6 +23,9 @@ classdef (Sealed) CSPROA < nfx.TRE
         reserved_6 {mustBeAscii(reserved_6, 12)} = '' % RESERVED_6 metadata
         bwc {mustBeAscii(bwc, 12)} = 'UNCOMPRESSED' % BWC metadata
     end
+    properties (Access = private)
+        legacyWidth = false
+    end
     methods
         function obj = CSPROA(options) %#codegen
             arguments
@@ -45,19 +48,10 @@ classdef (Sealed) CSPROA < nfx.TRE
             report = addIssue(report, ...
                 ~any(strcmp(obj.bwc, {'VISUAL', 'NUMERICAL', 'UNCOMPRESSED'})), ...
                 'Enumeration', 'bwc', 'Use a defined BWC value.', reference);
-            payloadLength = 12 + ...
-                24 + ...
-                13 + ...
-                12 + ...
-                12 + ...
-                12 + ...
-                12 + ...
-                12 + ...
-                12;
-            report = addIssue(report, payloadLength < 1 || ...
-                payloadLength > 99985, ...
-                'Length', 'cel', 'Payload must fit the TRE length limit.', ...
-                reference);
+            if obj.legacyWidth
+                report = importWarning(report, 'cel', ...
+                    'Preserved the extra space in a legacy 121-byte CSPROA.');
+            end
         end
 
         function data = payload(obj) %#codegen
@@ -65,7 +59,8 @@ classdef (Sealed) CSPROA < nfx.TRE
             data = zeros(1, 0, 'uint8');
             data = [data uint8('LATESTCAL   ')];
             data = [data uint8('                        ')];
-            data = [data uint8('MARKANDFIX   ')];
+            data = [data uint8('MARKANDFIX  ')];
+            if obj.legacyWidth, data(end + 1) = uint8(' '); end
             data = [data uint8('            ')];
             data = [data textField(obj.reserved_6, 12)];
             data = [data uint8('SKIPAGM     ')];
@@ -87,7 +82,10 @@ classdef (Sealed) CSPROA < nfx.TRE
             reader = nfx.internal.TREReader(data);
             reader = reader.literal('LATESTCAL   ');
             reader = reader.literal('                        ');
-            reader = reader.literal('MARKANDFIX   ');
+            reader = reader.literal('MARKANDFIX  ');
+            % Older NFX versions inserted one extra space in field four.
+            obj.legacyWidth = numel(reader.data) == 121;
+            if obj.legacyWidth, reader = reader.literal(' '); end
             reader = reader.literal('            ');
             [value, reader] = reader.text(12, true, false);
             if reader.ok, obj.reserved_6 = value; end

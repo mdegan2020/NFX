@@ -46,6 +46,7 @@ classdef MIECollection
     end
     properties (Access = private)
         importedLayouts = struct('filename', {}, 'file', {}, 'images', {})
+        listMarkings = struct('clsy', {}, 'ctlh', {}, 'members', {})
     end
     methods
         function obj = MIECollection(options) %#codegen
@@ -222,8 +223,21 @@ classdef MIECollection
         function obj = captureReadLayouts(obj, files)
             %captureReadLayouts - Retain imported metadata area boundaries
             for k = 1:numel(files)
-                obj.importedLayouts(k) = treLayout( ...
-                    files(k).file, files(k).filename);
+                if ~files(k).manifest, continue; end
+                % The checked FILE lists enumerate all members in order.
+                first = 1;
+                for j = 1:numel(files(k).file.texts)
+                    segment = files(k).file.texts(j);
+                    h = segment.header;
+                    if startsWith(h.textid, 'FILE')
+                        last = first + nnz(segment.data == newline) - 1;
+                        group = files(first:last);
+                        obj.listMarkings(end+1) = struct( ...
+                            'clsy', h.tsclsy, 'ctlh', h.tsctlh, ...
+                            'members', [[group.camera_set_index]; [group.time_interval_index]]);
+                        first = last + 1;
+                    end
+                end
             end
         end
         function [definitions, report] = readDefinitions(obj)
@@ -244,14 +258,16 @@ classdef MIECollection
     methods (Access = private)
         function [files,report] = completePlan(obj) %#codegen
             %completePlan - Bind all collection contexts before file preflight
-            [files,report] = mieCollectionPlan(obj);
+            [files,report] = mieCollectionPlan(obj, obj.listMarkings);
             report.scope = 'MIE complete collection';
             if ~report.valid, return; end
             for k = 1:numel(files)
+                files(k).file = restoreTRELayout(files(k).file);
+                % Legacy MAT collections keyed the layout by filename.
                 for j = 1:numel(obj.importedLayouts)
-                    if strcmp(files(k).filename, obj.importedLayouts(j).filename)
-                        files(k).file = restoreTRELayout( ...
-                            files(k).file, obj.importedLayouts(j));
+                    hint = obj.importedLayouts(j);
+                    if strcmp(files(k).filename, hint.filename)
+                        files(k).file = restoreTRELayout(files(k).file, hint);
                         break
                     end
                 end

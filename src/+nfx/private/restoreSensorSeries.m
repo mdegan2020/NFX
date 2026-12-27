@@ -1,9 +1,10 @@
-function [chunks, origins] = restoreSensorSeries(groups, layout) %#codegen
+function [chunks, origins, matched] = restoreSensorSeries(groups, layout) %#codegen
     %restoreSensorSeries - Reuse imported chunk order while its shape matches
     chunks = groups;
     origins = repmat(struct('source', 0, 'first', 1), 1, numel(groups));
     for k = 1:numel(groups), origins(k).source = k; end
-    if isempty(layout), return; end
+    matched = isempty(layout);
+    if matched, return; end
 
     % A changed type, count, or repeated logical type requires fresh packing.
     sources = zeros(1, numel(layout));
@@ -26,6 +27,7 @@ function [chunks, origins] = restoreSensorSeries(groups, layout) %#codegen
     for k = 1:numel(groups)
         if counts(k) ~= size(groups(k).data, 2), return; end
     end
+    matched = true;
     chunks = repmat(struct('type', '   ', 'data', zeros(0, 0, 'uint8')), ...
         1, numel(layout));
     origins = repmat(struct('source', 0, 'first', 1), 1, numel(layout));

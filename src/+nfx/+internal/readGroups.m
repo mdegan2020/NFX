@@ -28,5 +28,6 @@ end
 
 function yes = eligible(image, decoder)
     yes = ~image.pixelsLoaded && strcmp(image.header.ic, 'C8') && ...
-        strcmp(nfx.internal.waveletBackend(decoder.jpeg2000Backend), 'native');
+        strcmp(nfx.internal.waveletBackend(decoder.jpeg2000Backend, ...
+            false, image.header.nbpp), 'native');
 end

@@ -59,6 +59,18 @@ The one-digit byte-width field cannot represent complex doubles.
 Run `writeExtendedMetadata(folder)` from the examples path for a complete
 synthetic file, a polygon, XML with a checksum, and typed engineering data.
 
+## Commercial metadata
+
+CSPROA has ten 12-byte fields (STDI-0002 Volume 1, Appendix D, Table D-5).
+New payloads contain 120 bytes. The reader also preserves the 121-byte
+form with an extra blank after MARKANDFIX written by earlier NFX versions.
+
+Two additional import exceptions retain the original metadata. PIAIMC
+can contain an all-zero SATTRACK and USE00A can specify MAX_LP_SEG for a
+single segment. New records follow the ordinary validation rules. Each
+of these exceptions, including the older CSPROA layout, produces a warning
+and makes metadata validation incomplete.
+
 ## Quality and cloud images
 
 Quality image support covers still masks with `icat='PIXQUAL'`,
@@ -78,7 +90,8 @@ association rules. NFX compares wavelengths at the precision of the six-byte
 Binary packed samples, signed samples, wider types and LUTs remain outside
 the native reader/writer's supported image storage.
 
-Cloud images use `icat='CLOUD'`, `irep='MONO'`, one uint8 band, and ABPP=8.
+Cloud images use `icat='CLOUD'`, `irep='MONO'` or `'NODISPLY'`, one uint8
+band and ABPP=8.
 `isubcat_text='CLDPCT'` selects percentage values 0–100. Blank
 `isubcat_text` selects binary values 0/255. Both support 253 for fill and
 254 for unknown. The existing numeric `isubcat` wavelength API remains
@@ -131,8 +144,10 @@ container, descriptive fields and supplied checksum. It does not interpret
 the XML application schema. `updateCRC()` computes the STANAG 7023 CRC-16
 (polynomial 0x8005, initial zero, MSB first, no reflection or final XOR).
 
-SECURA supports the current unclassified NITF 2.1 header profile. Copied FDT
-and security fields must match the owner; NFX does not silently repair them.
+SECURA supports the unclassified NITF 2.1 header subset. The copied date
+must match the file FDT. SECFLDS must exactly match the owner's 167 security
+bytes, including any supported system and handling codes, followed by 40 zero
+bytes (STDI-0002 Volume 1, Appendix AI). NFX does not update copies on edits.
 If an image or text segment has SECURA, the file header needs SECURA too.
 The security document, including any supplied GZIP stream, is preserved as
 bytes. XML/GZIP parsing and registered security-schema validation are

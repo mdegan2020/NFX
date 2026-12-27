@@ -61,22 +61,23 @@ classdef ImageSegment
         source = nfx.internal.emptyImageSource()
     end
     methods (Static, Access = ?nfx.internal.FileReader)
-        function [obj, ok, status] = restoreDeferred(source, records, packing)
+        function [obj, ok, status] = restoreDeferred(source, store)
             %restoreDeferred - Preserve source metadata without pixel I/O
             obj = nfx.ImageSegment(header=source.entry.header);
             if source.entry.layout.nbpp > 8
                 obj.pixels = zeros(0, 0, 'uint16');
             end
             obj.source = source;
-            obj.store = nfx.internal.TREStore.fromSnapshots(records, packing);
+            obj.store = store;
+            records = store.records;
             selected = find(strcmp({records.tag}, 'J2KLRA'));
             compressedSource = strcmp(source.entry.layout.ic, 'C8');
-            validLayers = (compressedSource && isscalar(selected) && ...
-                selected == numel(records)) || (~compressedSource && isempty(selected));
+            validLayers = (compressedSource && isscalar(selected)) || ...
+                (~compressedSource && isempty(selected));
             if ~validLayers
                 ok = false; status = nfx.internal.readStatus();
                 status.code = 'MalformedFile';
-                status.message = 'Only C8 imagery requires one final original J2KLRA.';
+                status.message = 'Only C8 imagery requires one original J2KLRA.';
                 return
             end
             if compressedSource
@@ -96,18 +97,11 @@ classdef ImageSegment
             end
         end
 
-        function [obj, ok, status] = restoreRead(data, header, records, compression, packing, jpeg) %#codegen
+        function [obj, ok, status] = restoreRead(data, header, store, compression, jpeg) %#codegen
             %restoreRead - Recheck geometry and snapshots after pixel decoding
-            arguments
-                data
-                header
-                records
-                compression = nfx.JPEG2000.empty(1,0)
-                packing = [-1 -1 0]
-                jpeg = nfx.LosslessJPEG.empty(1, 0)
-            end
             obj = nfx.ImageSegment(data, header=header);
-            obj.store = nfx.internal.TREStore.fromSnapshots(records, packing);
+            obj.store = store;
+            if ~isempty(compression), obj.store = obj.store.withoutJPEG2000(); end
             obj.compressed = compression;
             obj.lossless = jpeg;
             report = obj.validateStructure(); ok = report.valid;
@@ -1654,7 +1648,10 @@ classdef ImageSegment
                 stats.bits = max(stats.bits, qualityMinimumBits(obj.store.records));
             end
             value = derive(obj.headerValue, obj.pixels, stats, obj.lossless);
-            if ~isempty(obj.compressed), value = withJPEG2000(value,obj.compressed.comrat); end
+            if ~isempty(obj.compressed)
+                value = withJPEG2000(value, obj.compressed.comrat, ...
+                    obj.compressed.info.precision);
+            end
         end
         function obj = set.header(obj, value) %#codegen
             %set.header - Replace editable image metadata
@@ -1977,6 +1974,11 @@ classdef ImageSegment
                 tre (1,1) nfx.TRE
             end
             obj.store = obj.store.attach(tre, 'image');
+            if isa(tre, 'nfx.MTIMSA')
+                snapshots = effectiveStore(obj);
+                snapshots = snapshots.restoreLayout();
+                obj.store = snapshots.withoutJPEG2000();
+            end
         end
         function obj = removeTRE(obj, id) %#codegen
             %removeTRE - Remove one attachment without reordering others
@@ -1986,7 +1988,12 @@ classdef ImageSegment
                 obj (1,1) nfx.ImageSegment
                 id {mustBeMetadata(id, 1, 9007199254740991, 1), mustBeFinite}
             end
-            obj.store = obj.store.remove(id);
+            records = obj.store.records;
+            if any([records.id] == id & strcmp({records.tag}, 'MTIMSA'))
+                obj.store = obj.store.retain([records.id] ~= id, effectiveStore(obj));
+            else
+                obj.store = obj.store.remove(id);
+            end
         end
         function report = validate(obj) %#codegen
             %VALIDATE - Check the supported image and attached metadata
@@ -1999,6 +2006,10 @@ classdef ImageSegment
             report = validateStructure(obj);
             snapshots = effectiveStore(obj);
             [extended,user,overflow,~] = snapshots.modelAreas(99985);
+            if ~isempty(overflow)
+                codes = snapshots.overflowMarkings;
+                report = markingReport(report, codes.clsy, codes.ctlh);
+            end
             item = struct('owner',1,'offset',0,'data',zeros(1,0,'uint8'));
             areas = repmat(item,1,3);
             areas(1).data = user; areas(2).data = extended; areas(2).offset = numel(user);
@@ -2006,7 +2017,8 @@ classdef ImageSegment
             [contexts,child] = frameContexts(contextNodes(areas),obj);
             report = mergeReport(report,child,'');
             if child.valid, report = mergeReport(report,contextImageReport(contexts,obj),''); end
-            report = mergeReport(report, securityDocumentReport(obj.store.records, ''), '');
+            report = mergeReport(report, securityDocumentReport( ...
+                obj.store.records, '', obj.headerValue.isclsy, obj.headerValue.isctlh), '');
         end
     end
 
@@ -2190,12 +2202,6 @@ classdef ImageSegment
             end
         end
 
-        function hint = treLayout(obj) %#codegen
-            %treLayout - Capture imported metadata placement without pixels
-            % The imported partition counts the derived J2KLRA as well.
-            snapshots = effectiveStore(obj);
-            hint = snapshots.layoutHint();
-        end
         function obj = restoreTRELayout(obj, hint) %#codegen
             %restoreTRELayout - Reuse placement only for unchanged snapshots
             snapshots = effectiveStore(obj);
@@ -2244,10 +2250,11 @@ classdef ImageSegment
             %SUBHEADER - Serialize the preflight-selected metadata areas
             value = bytes(obj.header, inline, overflow, user, userOverflow);
         end
-        function [inline, user, overflow, overflowUser] = areas(obj) %#codegen
+        function [inline, user, overflow, overflowUser, markings] = areas(obj) %#codegen
             %AREAS - Partition whole records for the owning file
             snapshots = effectiveStore(obj);
             [inline, user, overflow, overflowUser] = snapshots.modelAreas(99985);
+            markings = snapshots.overflowMarkings;
         end
         function value = explicitLevel(obj) %#codegen
             %explicitLevel - Return the caller's level or an automatic marker
@@ -2286,8 +2293,19 @@ classdef ImageSegment
         function status = readCoverage(obj, status)
             coverage = mergeReport(unknownTREReport(obj.store.records), ...
                 securityDocumentReport(obj.store.records, ''), '');
-            status.metadata_complete = nfx.internal.metadataComplete(coverage);
+            h = obj.header;
+            coverage = markingReport(coverage, h.isclsy, h.isctlh);
+            status.metadata_complete = nfx.internal.metadataComplete(coverage) && ...
+                ~obj.hasMarkedOverflow();
             status.pixels_complete = obj.pixelsLoaded;
+        end
+        function yes = hasMarkedOverflow(obj)
+            codes = obj.store.overflowMarkings;
+            yes = ~isempty(codes.clsy) || ~isempty(codes.ctlh);
+            if yes
+                [~, ~, excess] = obj.areas();
+                yes = ~isempty(excess);
+            end
         end
         function [obj, ok, status] = loadDeferred(obj, options, decoder)
             source = obj.source;
@@ -2344,7 +2362,8 @@ classdef ImageSegment
             decodedStats = pixelStatistics(decodedPixels);
             originalHeader = derive(source.entry.header, decodedPixels, decodedStats, jpeg);
             if ~isempty(snapshot)
-                originalHeader = withJPEG2000(originalHeader, snapshot.comrat);
+                originalHeader = withJPEG2000(originalHeader, ...
+                    snapshot.comrat, snapshot.info.precision);
             end
             originalReport = originalHeader.validate();
             if ~originalReport.valid
@@ -2370,8 +2389,10 @@ classdef ImageSegment
             report = mergeReport(report, ...
                 cloudPixelReport(candidate.store.records, candidate), '');
             report = mergeReport(report, ...
-                securityDocumentReport(candidate.store.records, ''), '');
-            status.metadata_complete = nfx.internal.metadataComplete(report);
+                securityDocumentReport(candidate.store.records, '', ...
+                candidate.headerValue.isclsy, candidate.headerValue.isctlh), '');
+            status.metadata_complete = nfx.internal.metadataComplete(report) && ...
+                ~candidate.hasMarkedOverflow();
             ok = report.valid;
             if ~ok
                 status.code = 'MalformedFile';

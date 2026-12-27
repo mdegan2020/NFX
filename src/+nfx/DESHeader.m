@@ -10,6 +10,8 @@ classdef DESHeader
     properties
         desid {mustBeAscii(desid, 25)} = '' % Registered DES identifier
         desver {mustBeMetadata(desver, 1, 99, 1), mustBeFinite} = 1 % Format version
+        desclsy {mustBeAscii(desclsy, 2)} = '' % Classification system
+        desctlh {mustBeAscii(desctlh, 2)} = '' % Control and handling code
         desclas {mustBeAscii(desclas, 1)} = '' % Explicit U classification
         desshf {mustBeByteRow} = zeros(1, 0, 'uint8') % Type-specific subheader
     end
@@ -30,6 +32,8 @@ classdef DESHeader
             if isfield(options, 'desid'), obj.desid = options.desid; end
             if isfield(options, 'desver'), obj.desver = options.desver; end
             if isfield(options, 'desclas'), obj.desclas = options.desclas; end
+            if isfield(options, 'desclsy'), obj.desclsy = options.desclsy; end
+            if isfield(options, 'desctlh'), obj.desctlh = options.desctlh; end
             if isfield(options, 'desshf'), obj.desshf = options.desshf; end
         end
         function value = get.desshl(obj) %#codegen
@@ -46,6 +50,7 @@ classdef DESHeader
             reference = 'JBP 2025.1, Tables 5.18-1 and 5.18-2; 5.18.4.2';
             report = addIssue(report, isempty(strtrim(char(obj.desid))), 'Required', ...
                 'desid', 'Supply the DES format identifier.', reference);
+            report = markingReport(report, obj.desclsy, obj.desctlh);
             report = addIssue(report, ~strcmp(obj.desclas, 'U'), 'UnsupportedClassification', ...
                 'desclas', 'Supply an explicit U classification.', reference);
             report = addIssue(report, obj.ldsh > 9998, 'Length', 'desshf', ...
@@ -61,7 +66,7 @@ classdef DESHeader
             %BYTES - Serialize a validated DES header
             requireValid(validate(obj));
             value = [uint8('DE') textField(obj.desid, 25) ...
-                decimalField(obj.desver, 2, 0, false) uint8('U') textField('', 166)];
+                decimalField(obj.desver, 2, 0, false) unclassifiedBytes(obj.desclsy, obj.desctlh)];
             if strcmp(obj.desid, 'TRE_OVERFLOW')
                 value = [value textField(obj.desoflw, 6) decimalField(obj.desitem, 3, 0, false)];
             end

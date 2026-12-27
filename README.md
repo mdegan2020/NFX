@@ -22,9 +22,11 @@ An optional [OpenJPEG prototype](prototypes/openjpeg/README.md) adds Windows-onl
 lossless NPJE/EPJE JPEG 2000 single-frame segments, including motion frames.
 Choose the downloadable OpenJPEG 2.5.4 executable or build the optional
 [in-memory MEX backend](prototypes/openjpeg/README.md#in-memory-mex-backend).
-The MEX supports encoding and decoding; writing captured segments needs no
-codec. This experimental path is outside the MATLAB Coder goal and compressed
-SNIP support. MIE collections can use the documented C8 configuration.
+The MEX supports encoding and decoding. New compression uses 8 or 16 bits.
+The [reader](READING.md#jpeg2000) also handles compatible unsigned C8 inputs
+with 9–15 bits per component. Rewriting preserved codestreams needs no encoder.
+This experimental path is outside the MATLAB Coder goal and compressed SNIP
+support. MIE collections can use the documented C8 configuration.
 Run its tests with `runTests(OpenJPEG=encoder, OpenJPEGMex=true)` after building
 the MEX, or omit `OpenJPEGMex` to test the basic executable setup.
 
@@ -146,7 +148,8 @@ examples path for a synthetic read/edit/write demonstration. It uses
 - TREs are editable before attachment. `image + rpc` captures its validated bytes; later edits to `rpc` do not change the image. `file + image` also captures a value snapshot.
 - Remove an attachment with `image = image.removeTRE(image.tre_ids(1))`. Files and text segments provide the same TRE API. Remaining IDs and insertion order survive removal; removed IDs are not reused. `tre_records` exposes physical snapshots for inspection. Repeated RPC attachments can be edited, but must be reduced to at most one per image before writing. Attachment checks each concrete TRE's legal owner.
 - Set pixels through `image.data`, and block dimensions through `image.header.nppbh` / `nppbv`. Dimensions, bands, block counts, storage width, segment lengths, and file complexity update automatically.
-- Automatic `abpp` is the number of bits needed for the largest right-justified sample across all bands and frames; ordinary all-zero imagery uses one bit. Quality masks and cloud grids also satisfy their [required precision](TRE_SUPPORT.md#quality-and-cloud-images). `nbpp` remains 8 or 16 according to native storage. Set `image.header.abpp` to declare a larger acquisition precision, or `NaN` to restore automatic behavior. A smaller precision must still fit every sample. With `pjust='L'`, automatic ABPP uses the full storage width; an explicit precision requires zero low-order padding bits. Samples are never shifted or converted. Statistics refresh on pixel replacement and indexed edits, using bounded temporary storage; header access does not rescan pixels.
+- For uncompressed images, `nbpp` is 8 or 16 according to native storage. Automatic `abpp` uses the largest right-justified sample across all bands and frames. Ordinary all-zero imagery uses one bit. Quality masks and cloud grids also satisfy their [required precision](TRE_SUPPORT.md#quality-and-cloud-images). Set `image.header.abpp` to declare a larger acquisition precision, or `NaN` to restore automatic behavior. A smaller precision must still fit every sample. With `pjust='L'`, automatic ABPP uses the full storage width. An explicit precision requires zero low-order padding bits. Samples are never shifted or converted. Statistics refresh on pixel replacement and indexed edits using bounded temporary storage. Header access does not rescan pixels.
+- Imported [C8](READING.md#jpeg2000) images retain their original unsigned 8–16 bit precision in both `abpp` and `nbpp`. The decoder returns `uint8` at 8 bits and `uint16` above 8 bits.
 - Append images, texts, DESs, and file-level TREs with `+`. Segment types serialize in NITF order: images, texts, then DESs. Automatic image display levels avoid explicitly assigned levels. Set `idlvl`, `ialvl`, and `iloc` for supplied display relationships; references, unique levels, and nonnegative absolute positions are validated. Supplied corners use `icords='D'` or `'G'` and a 60-character `igeolo`; `icom` accepts up to nine ASCII comment rows or strings.
 - `validate()` returns `valid`, `complete`, `scope`, and `issues`. Unknown TREs produce warnings and `complete=false`; affected model relationships remain unverified. SECURA also reports incomplete security-document validation. Each issue includes severity, an identifier, field location, message, and specification reference. `rpc.ascii()`, `rpc.payload()`, and `rpc.bytes()` expose the ASCII payload, payload bytes, and framed TRE bytes respectively.
 - `write()` validates first and prepares a temporary file beside the destination. Replacing an existing file requires `Overwrite=true`. Failed preparation leaves the destination intact and cleans up temporary output. Concurrent writers to the same destination require caller coordination.
@@ -202,9 +205,10 @@ outside an owner, use `nfx.SENSRB.deserializeRecords(records)`. Matching
 `time_stamp_type` chunks become one `time_stamped_data` group per type, in
 first-seen type order. Sample order and duplicate timestamps are preserved;
 module-12 uncertainty indices refer to the consolidated groups. Independent
-SENSRB attachments remain separate. Private chunk-layout information lets an
-unchanged decoded object reproduce its physical payloads; changing group
-types or sample counts causes fresh packing. Raw `tre_records` stay unchanged.
+SENSRB attachments remain separate. An unchanged decoded object reproduces
+its original numeric spellings and physical payloads, including a producer's
+early continuation boundaries. Changing group types or sample counts causes
+fresh packing. Raw `tre_records` stay unchanged.
 Encoded sentinel categories use
 `NaN` for unknown values, `10` for BANDSB NIIRS greater than 9.9, and `1e-100`
 for a SENSRB positive standard deviation encoded as underflow zero.
@@ -241,7 +245,7 @@ file = file + text;
 
 `DESSegment(DATA,header=nfx.DESHeader(...))` accepts supplied `uint8` payload bytes, with `desid`, `desver`, `desclas`, and optional `desshf` header bytes. Generic validation checks the container and byte limits; it does not establish the semantic validity of an arbitrary registered DES payload.
 
-TRE attachment preserves complete records and order. NFX uses an inline capacity of 99,985 **framed bytes** for file and image extended areas, a conservative policy within the field limits. Text extended areas allow 9,713 framed bytes so the subheader fits its 9,998-byte limit. The remaining suffix moves intact into one overflow DES per owner. Concrete TRE payloads use their schema limits, generally at most 99,985 bytes; imported opaque payloads support the full 99,999-byte length field. The 11-byte envelope is additional. `file.des` includes supplied DESs followed by these derived overflow records. Callers cannot attach `TRE_OVERFLOW` directly.
+TRE attachment preserves complete records and order. NFX uses an inline capacity of 99,985 **framed bytes** for file and image extended areas, a conservative policy within the field limits. Text extended areas allow 9,713 framed bytes so the subheader fits its 9,998-byte limit. The remaining suffix moves intact into one overflow DES per owner. Concrete TRE payloads use their schema limits, generally at most 99,985 bytes; imported opaque payloads support the full 99,999-byte length field. The 11-byte envelope is additional. For new files, `file.des` lists supplied DESs followed by derived overflow records. Imports retain interleaved overflow positions and their markings. Image and text overflow markings travel with the segment when it is copied or replaced. Callers cannot attach `TRE_OVERFLOW` directly.
 
 For file/image owners containing GLAS/GFM TREs, packing uses the extended area first, then the user-defined area, then a whole-record overflow suffix, as required by Appendix M. Logical insertion order spans those areas even though the user-defined area occurs first in the physical header. A record too large for either inline area remains intact in overflow. Removing all GLAS/GFM TREs restores the ordinary extended-area policy.
 

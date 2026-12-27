@@ -63,9 +63,10 @@ classdef DESSegment
         end
     end
     methods (Static, Access = ?nfx.File)
-        function obj = overflow(data, owner, item) %#codegen
+        function obj = overflow(data, owner, item, markings) %#codegen
             %OVERFLOW - Construct a file-owned whole-TRE overflow segment
-            h = nfx.DESHeader(desid='TRE_OVERFLOW', desclas='U');
+            h = nfx.DESHeader(desid='TRE_OVERFLOW', desclas='U', ...
+                desclsy=markings.clsy, desctlh=markings.ctlh);
             h.desoflw = owner;
             h.desitem = item;
             obj = nfx.DESSegment(data, header=h);

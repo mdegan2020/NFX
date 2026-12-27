@@ -1,9 +1,10 @@
-function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels, area)
+function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels, area, precision)
     %decodeJPEG2000 - Isolate MATLAB codec and temporary-file host services
     if nargin < 2, backend = 'auto'; end
     if nargin < 3, threads = 4; end
     if nargin < 4, maxPixels = flintmax; end
     if nargin < 5, area = []; end
+    if nargin < 6, precision = 8; end
     pixels = zeros(0, 0, 'uint8'); ok = false;
     status = nfx.internal.readStatus(); status.scope = 'image';
     if ~nfx.internal.validJPEG2000Options(backend, threads) || ...
@@ -12,7 +13,12 @@ function [pixels, ok, status] = decodeJPEG2000(data, backend, threads, maxPixels
         status.message = 'Invalid JPEG2000 backend, Threads, or MaxPixels.';
         return
     end
-    backend = nfx.internal.waveletBackend(backend, ~isempty(area));
+    backend = nfx.internal.waveletBackend(backend, ~isempty(area), precision);
+    if strcmp(backend, 'unavailable')
+        status.code = 'MissingDependency';
+        status.message = 'Rebuild the requested MEX for 9 through 15 bit JPEG2000 samples.';
+        return
+    end
     if strcmp(backend, 'native')
         if isempty(area)
             [pixels, ok, status] = nfx.internal.nativeRead('j2k', data, maxPixels, threads);

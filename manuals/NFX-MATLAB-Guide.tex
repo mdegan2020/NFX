@@ -416,13 +416,13 @@ assert(ok, '%s', s.message)
 \end{matlab}
 
 \subsection{Read large time series}
-Module 12 can span multiple SENSRB instances. Additional physical
-records carry the required reference and position fields plus the
-remaining series. The logical accessor combines fragments of the same
-type in wire order. It preserves duplicate times and does not sort the
-data. Times are relative to \code{start_time}. Six unique types can
-therefore have many physical fragments while remaining six logical
-series.
+Module 12 can span multiple SENSRB instances. Continuations repeat
+the required reference and position fields and carry the remaining
+samples. The accessor combines fragments by type in wire order,
+preserving duplicate times relative to \code{start_time}. A producer
+can split before the 99,985-byte limit. An unchanged decoded sensor
+retains those boundaries and supported numeric spellings. Changing
+types or sample counts causes fresh packing.
 
 Use \code{physicalRecords()} when a single payload cannot contain the
 sensor. The single-record \code{payload}, \code{cel} and \code{bytes}
@@ -465,8 +465,12 @@ text. Inspect \code{file.texts(k).data} to read it.
 \code{nfx.DESHeader} containing the declared identifier, version,
 classification and any format-specific subheader bytes. Generic
 validation can verify the container and sizes. You remain responsible
-for unchecked format semantics. NFX creates \code{TRE_OVERFLOW} DESs
-automatically. Never insert one manually.
+for unchecked format semantics. NFX preserves interleaved overflow DESs
+and updates pointers on edits. Overflow markings follow a copied
+image or text segment, including a motion block or quicklook.
+Surviving marked attachments stay in overflow. Later attachments in
+the same DES share its codes. Review these after editing.
+Never add \code{TRE_OVERFLOW} manually.
 
 For GLAS/GFM use editable \code{CSATTB}, \code{CSEPHB}, \code{CSSFAB}
 and \code{CSCSDB} descriptors. Attach a descriptor or its verified
@@ -573,7 +577,7 @@ cloud = nfx.ImageSegment(uint8([0 253; 254 255]), ...
 cloudFile = nfx.File(header=fh) + cloud;
 assert(cloudFile.validate().valid)
 \end{matlab}
-The grid has one MONO band with eight significant bits. Blank
+Use one eight-bit MONO or NODISPLY band. Blank
 \code{isubcat_text} selects 0 or 255. Use \code{'CLDPCT'} for percentages
 from 0 to 100. Both support 253 for fill and 254 for unknown. Local
 numeric references must point to base images. The example supplies
@@ -609,12 +613,12 @@ checks = envelope.validate();
 assert(checks.valid && ~checks.complete)
 disp({checks.issues.id})
 \end{matlab}
-For SECURA, copied dates and security fields must match the relevant
-header. An image or text attachment requires a file-level counterpart.
-NFX retains the document bytes and reports
-\code{SecurityDocumentUnchecked}. Use the responsible external
-application to validate the actual document, including compressed
-content. Never infer policy approval from a successful container write.
+SECURA copies the file date and its owner's 167 security bytes followed
+by 40 zero bytes. A segment SECURA requires a file counterpart. NFX
+checks those copies. Simple CLSY and CTLH codes on unclassified headers
+produce \code{MarkingsUnchecked}. SECURA yields
+\code{SecurityDocumentUnchecked}. Check policy, markings and document
+contents separately, including compressed data.
 
 \callout{Other unchecked content}{\code{TREContextUnchecked} can
 indicate unverified external associations or detail bytes. For
@@ -661,8 +665,8 @@ For the CLI use \code{image.compress(encoder,Profile="EPJE")}. Both
 paths produce a lossless original codestream with 1024-square tiles,
 six resolutions and twenty layers. Use a single frame at least 32 pixels
 along each axis. Inspect \code{compression.metrics} for encoding costs.
-NFX derives COMRAT and J2KLRA. Metadata reads check both against
-the image dimensions, band count and declared data length.
+NFX derives COMRAT and J2KLRA on encoding. Import checks the layer
+layout and the stored rate rounded or truncated to tenths.
 
 \folio{Choose a JPEG2000 layout}{The Windows encoder accepts one
 right-justified frame with 1024 by 1024 blocks. For C8, ABPP and NBPP
@@ -686,9 +690,9 @@ Encoder bounds&16,382 tiles and 16,384 bands&65,535 tiles and
 These are implementation bounds. A valid NITF length, layer rate or
 profile can limit a product further. Both encodings use zero origins,
 unsigned 8- or 16-bit components, unit sampling, no color transform,
-the reversible 5/3 wavelet and 64-square code blocks. The first 19
-layers target the BPJ2K01.20 Table D-17 rates. The final layer retains
-the lossless result. Measured rates can differ from the targets.
+the reversible 5/3 wavelet and 64-square code blocks. Encoding targets
+BPJ2K01.20 Table D-17 rates and ends losslessly. Import also permits
+other targets and unsigned 9--15 bit data in \code{uint16} arrays.
 
 \subsection{Inspect the encoded bytes and check samples}
 \begin{matlab}
@@ -703,8 +707,8 @@ assert(isequal(plain.data, pixels))
 Use the raw codestream without a file wrapper or NITF headers.
 \code{inspect} checks the layout and raises an error for an unsupported
 structure. A successful decode is still needed to check the samples.
-The original J2KLRA is derived, last in the physical record list
-and reserved at ID zero. Drop the encoding with \code{uncompress()}.
+J2KLRA has ID zero. NFX appends it on encoding and retains its imported
+position on reading. Drop compression with \code{uncompress()}.
 
 \callout{Encoder defaults}{With \code{Backend="auto"}, an executable
 path selects the CLI. Omitting it selects the OpenJPEG MEX. The encoder
@@ -851,7 +855,10 @@ member paths when no manifest is available. Use \code{{filename}} for
 a one-member cell list. Manifest FILE001, FILE002 and later text
 segments enumerate members relative to its directory. The reader does
 not scan for substitutes. A missing required file is different from a
-declared unavailable block.
+declared unavailable block. When renaming a collection, NFX retains
+each list's members and markings if they still fit. If the lists must
+be rebuilt and their markings differ, validation reports
+\code{ManifestMarkings}.
 
 \subsection{Construct a collection}
 Start with \code{mieExample} for NC, or \code{compressedCollectionExample}

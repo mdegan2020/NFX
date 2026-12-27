@@ -99,7 +99,24 @@ template<class T> void verify(const Shape& h, const std::vector<T>& data) {
                                  i / (h.rows * h.columns), h.precision));
 }
 
+void test_precision() {
+    for (unsigned bits = 9; bits < 16; ++bits) {
+        auto stream = encode(37, 1031, 2, bits, bits % 2 == 1);
+        Bytes bytes{stream.data(), stream.size()};
+        const auto count = 37 * 1031 * 2;
+        const auto shape = plan_wavelet(bytes, count);
+        expect(shape.precision == bits && shape.bytes() == count * 2);
+        std::vector<std::uint16_t> output(shape.samples());
+        WaveletJob job{bytes, shape, {output.data(), shape.bytes()}};
+        decode_wavelets(&job, 1, count, 2);
+        verify(shape, output);
+        --job.output.bytes;
+        fails(1, [&] { decode_wavelets(&job, 1, count, 2); });
+    }
+}
+
 void test() {
+    test_precision();
     auto a = encode(37, 2051, 3, 8, false);
     auto b = encode(1027, 47, 1, 16, true);
     auto c = encode(32, 32, 1, 8, false);

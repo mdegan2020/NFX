@@ -12,8 +12,16 @@ function [profile, ok, status] = readJPEG2000Profile(entry, payload, byteCount)
     if layers.orig == 2, profile = 'EPJE'; end
     l = entry.layout;
     samples = l.nrows * l.ncols * l.bands;
-    [expected, comrat, valid] = jpeg2000Metadata(profile, l.bands, samples, byteCount);
-    if ~valid || ~isequal(expected, payload) || ~strcmp(comrat, l.comrat)
+    % BPJ2K01.20 Tables 8-2 and 8-3 specify approximate COMRAT and
+    % target rates. Producers need not use our encoder's layer ladder.
+    rate = 8 * byteCount / samples;
+    valid = layers.nlevels_o == 5 && layers.nbands_o == l.bands && ...
+        layers.nlayers_o == 20 && all(layers.bitrate > 0) && ...
+        all(diff(layers.bitrate(1:end-1)) >= 0) && ...
+        rate > 0 && rate <= 37 && ...
+        (strcmp(l.comrat, sprintf('N%03d', round(10 * rate))) || ...
+         strcmp(l.comrat, sprintf('N%03d', floor(10 * rate))));
+    if ~valid
         status.code = 'MalformedFile';
         status.message = 'J2KLRA or COMRAT disagrees with the image layout or codestream length.';
         return

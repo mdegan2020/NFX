@@ -1,14 +1,19 @@
 function report = securityFileReport(records, images, texts, header) %#codegen
     %securityFileReport - Check copied dates and the file-header prerequisite
-    report = securityDocumentReport(records, header.fdt);
+    report = securityDocumentReport(records, header.fdt, ...
+        header.fsclsy, header.fsctlh);
     anySegment = false;
     for k = 1:numel(images)
-        child = securityDocumentReport(images(k).tre_records, header.fdt);
+        image = images(k).header;
+        child = securityDocumentReport(images(k).tre_records, header.fdt, ...
+            image.isclsy, image.isctlh);
         anySegment = anySegment || ~child.complete;
         report = mergeReport(report, child, sprintf('images(%d).', k));
     end
     for k = 1:numel(texts)
-        child = securityDocumentReport(texts(k).tre_records, header.fdt);
+        text = texts(k).header;
+        child = securityDocumentReport(texts(k).tre_records, header.fdt, ...
+            text.tsclsy, text.tsctlh);
         anySegment = anySegment || ~child.complete;
         report = mergeReport(report, child, sprintf('texts(%d).', k));
     end

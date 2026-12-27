@@ -103,6 +103,8 @@ classdef (Sealed) CSATTB < nfx.SensorDES
             if isfield(options,'assoc_elem_uuid'), obj.assoc_elem_uuid = options.assoc_elem_uuid; end
             if isfield(options,'desver'), obj.desver = options.desver; end
             if isfield(options,'desclas'), obj.desclas = options.desclas; end
+            if isfield(options,'desclsy'), obj.desclsy = options.desclsy; end
+            if isfield(options,'desctlh'), obj.desctlh = options.desctlh; end
             if isfield(options,'qual_flag_att'), obj.qual_flag_att = options.qual_flag_att; end
             if isfield(options,'interp_type_att'), obj.interp_type_att = options.interp_type_att; end
             if isfield(options,'interp_order_att'), obj.interp_order_att = options.interp_order_att; end

@@ -102,9 +102,11 @@ active for other known records, including file-level SECURA and GEOPSB.
   product validation are outside scope.
 - CCINFA preserves XML or GZIP detail bytes. External XML schemas and GZIP
   content validation remain outside its field decoder.
-- Fixed-format decoders retain the existing canonical-encoding boundary:
-  an otherwise numeric field using a different spelling may return
-  `NoncanonicalPayload`. Imported bytes remain available in the TRE record.
+- [Commercial import exceptions](TRE_SUPPORT.md#commercial-metadata)
+  cover older CSPROA records, zero SATTRACK in PIAIMC and MAX_LP_SEG for
+  a single USE00A segment. These cases report incomplete metadata checks.
+  Fixed-format decoders may return `NoncanonicalPayload` for other numeric
+  spellings outside their supported encoding.
 - CSSFAA's current table prints seven-byte offsets but range examples that
   need more bytes. Its `oppoff_x/y/z` values are validated seven-character
   signed decimal strings, preserving precision without guessing a format.

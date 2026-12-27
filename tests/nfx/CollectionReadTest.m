@@ -44,6 +44,151 @@ classdef CollectionReadTest < NfxTest
             end
         end
 
+        function markedCatalogUsesCorrectOccurrence(t)
+            source = fixtureMIECollection();
+            first = source.layers(1).bytes();
+            second = source.layers(2).bytes();
+            % Only the second MIMCSA and later records should overflow.
+            free = nfx.FREESA(99985 - 11 - numel(first));
+            source.manifest_template = nfx.File(header=source.header) + free;
+            paths = source.write(t.folder);
+            raw = readBytes(paths{end});
+            [index, ok] = nfx.internal.indexNITF(raw);
+            t.assertTrue(ok);
+            at = index.des.location.headerOffset;
+            raw(at + (31:32)) = uint8('US');
+            raw(at + 44) = uint8('1');
+            putBytes(paths{end}, raw);
+            [copy, ok, s] = nfx.MIECollection.read(paths{end});
+            t.assertTrue(ok, s.message);
+            copy.manifest_template = copy.manifest_template.removeTRE(1);
+            planned = copy.plan();
+            manifest = planned(1).file;
+            t.assertNumElements(manifest.des, 1);
+            t.verifyEqual(manifest.des.header.desctlh, '1');
+            t.verifyEqual(manifest.des.data(1:numel(second)), second);
+            header = manifest.header.bytes();
+            t.verifyEqual(header(end - numel(first) + 1:end), first);
+        end
+
+        function legacySlotCannotReplaceKnownOwnerLayout(t)
+            % Legacy saved collections kept layout hints on each slot.
+            records = struct('tag', 'FREESA', 'payload', uint8(255), 'id', 1);
+            codes = struct('clsy', 'US', 'ctlh', '1');
+            owner = nfx.internal.TREStore.fromSnapshots(records, [0 0 0], codes);
+            slot = struct('records', records, 'packing', [1 0 0]);
+            owner = owner.restoreLayout(slot);
+            [inline, excess] = owner.areas(99985);
+            t.verifyEmpty(inline);
+            t.verifyEqual(excess, [uint8('FREESA00001') uint8(255)]);
+            t.verifyEqual(owner.overflowMarkings, codes);
+            % A pre-M11 object with no owner layout still uses its hint.
+            legacy = nfx.internal.TREStore.fromSnapshots(records);
+            slot.packing = [0 0 0];
+            legacy = legacy.restoreLayout(slot);
+            [inline, excess] = legacy.areas(99985);
+            t.verifyEmpty(inline);
+            t.verifyEqual(excess, [uint8('FREESA00001') uint8(255)]);
+        end
+
+        function markedOverflowFollowsMotionBlocksAndQuicklooks(t)
+            source = readerCollection('quicklook');
+            source.blocks(1).image = source.blocks(1).image + nfx.FREESA(99985);
+            source.quicklooks = source.quicklooks + nfx.FREESA(99985);
+            paths = source.write(t.folder);
+            % Shrink a producer's overflow until the records could fit
+            % inline. Its code still belongs to the original records.
+            for k = [1 numel(paths)]
+                raw = readBytes(paths{k});
+                [index, ok] = nfx.internal.indexNITF(raw);
+                t.assertTrue(ok);
+                loc = index.des.location;
+                raw(loc.headerOffset + (31:32)) = uint8('US');
+                raw(loc.headerOffset + 44) = uint8('0') + uint8(k);
+                at = loc.dataOffset;
+                t.assertEqual(char(raw(at + (1:11))), 'FREESA99985');
+                raw(at + (7:11)) = uint8('00100');
+                raw(at + 112:at + 99996) = [];
+                raw(343:354) = uint8(sprintf('%012d', numel(raw)));
+                ld = 379 + 16 * numel(index.images) + 9 * numel(index.texts);
+                raw(ld + (1:9)) = uint8(sprintf('%09d', loc.dataLength - 99885));
+                putBytes(paths{k}, raw);
+            end
+            [copy, ok, s] = nfx.MIECollection.read(paths{end}, readAll=false);
+            t.assertTrue(ok, s.message);
+            t.verifyFalse(s.metadata_complete);
+            dest = readerCollection('quicklook');
+            dest.blocks(1).image = dest.blocks(1).image + nfx.FREESA(100);
+            dest.quicklooks = dest.quicklooks + nfx.FREESA(100);
+            folder = fullfile(t.folder, 'inline'); mkdir(folder);
+            inlinePaths = dest.write(folder);
+            [existing, ok, s] = nfx.MIECollection.read(inlinePaths{end});
+            t.assertTrue(ok, s.message);
+            for target = [dest existing]
+                target.blocks(1) = copy.blocks(1);
+                target.quicklooks = copy.quicklooks;
+                planned = target.plan();
+                t.verifyFalse(target.validate().complete);
+                t.assertNumElements(planned(1).file.des, 1);
+                t.assertNumElements(planned(2).file.des, 1);
+                t.verifyEqual(planned(1).file.des.header.desctlh, '5');
+                t.verifyEqual(planned(2).file.des.header.desctlh, '1');
+                target.blocks(1).timing.reference_frame_num = 9;
+                changed = target.plan();
+                t.verifyEqual(changed(2).file.des.header.desctlh, '1');
+                block = changed(2).file.images(1);
+                t.verifyEqual(block.MTIMSA().reference_frame_num, 9);
+                added = block + nfx.FREESA(5);
+                edited = changed(2).file.replaceImage(1, added);
+                t.verifyEqual(edited.des.header.desctlh, '1');
+            end
+        end
+
+        function markedManifestAndOverflowSurviveRenaming(t)
+            source = fixtureMIECollection();
+            source.manifest_template = nfx.File(header=source.header) + ...
+                fixtureText() + nfx.FREESA(99985);
+            source.blocks(1).image = source.blocks(1).image + nfx.FREESA(99985);
+            paths = source.write(t.folder);
+            for k = [1 numel(paths)]
+                raw = readBytes(paths{k});
+                [index, ok] = nfx.internal.indexNITF(raw);
+                t.assertTrue(ok);
+                at = index.des(1).location.headerOffset;
+                raw(at + (31:32)) = uint8('US');
+                raw(at + 44) = uint8('1');
+                if k == numel(paths)
+                    at = index.texts(end).location.headerOffset;
+                    raw(at + (108:109)) = uint8('US');
+                    raw(at + 121) = uint8('2');
+                end
+                putBytes(paths{k}, raw);
+            end
+            [collection, ok, s] = nfx.MIECollection.read(paths{end}, readAll=false);
+            t.assertTrue(ok, s.message);
+            t.verifyFalse(s.metadata_complete);
+            folder = fullfile(t.folder, 'copy');
+            mkdir(folder);
+            same = collection.write(folder, PassThrough=true);
+            for k = 1:numel(paths)
+                t.verifyEqual(readBytes(same{k}), readBytes(paths{k}));
+            end
+            collection.base_name = 'changed';
+            plan = collection.plan();
+            t.verifyEqual(plan(1).file.des.header.desctlh, '1');
+            t.verifyEqual(plan(2).file.des.header.desctlh, '1');
+            t.verifyEmpty(plan(1).file.texts(1).header.tsclsy);
+            t.verifyEqual(plan(1).file.texts(2).header.tsclsy, 'US');
+            t.verifyEqual(plan(1).file.texts(2).header.tsctlh, '2');
+            t.verifySubstring(plan(1).file.texts(2).data, 'changed.');
+            renamed = collection.write(t.folder);
+            [again, ok, s] = nfx.MIECollection.read(renamed{end});
+            t.assertTrue(ok, s.message);
+            t.verifyFalse(s.metadata_complete);
+            updated = again.plan();
+            t.verifyEqual(updated(1).file.texts(2).header.tsctlh, '2');
+        end
+
         function deferredAggregateBytesAndExplicitPaths(t)
             source = fixtureMIECollection(); paths = source.write(t.folder);
             bytes = 0;

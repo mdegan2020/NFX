@@ -187,7 +187,7 @@ classdef (Hidden) CollectionReader
                 end
                 collection.manifest_mtimfa = files(manifest).file.treCount('MTIMFA') > 0;
                 collection.quicklooks = files(manifest).file.images;
-                collection.manifest_template = nfx.internal.CollectionReader.template(files(manifest).file);
+                collection.manifest_template = collectionTemplate(files(manifest).file);
             end
             [mappings, valid, child] = collectMappings(files);
             if ~valid, status = child; collection = nfx.MIECollection(); return, end
@@ -198,7 +198,7 @@ classdef (Hidden) CollectionReader
                 if files(k).manifest, continue, end
                 collection.file_templates(end + 1) = struct( ...
                     'camera_set_index', sets(k), 'time_interval_index', intervals(k), ...
-                    'file', nfx.internal.CollectionReader.template(files(k).file));
+                    'file', collectionTemplate(files(k).file));
             end
             collection = nfx.MIECollection.captureReadLayouts(collection, files);
             [bound, report] = nfx.MIECollection.bindReadFiles(files);
@@ -217,18 +217,6 @@ classdef (Hidden) CollectionReader
             ok = true; status = nfx.internal.readStatus(); status.scope = 'collection';
             status.metadata_complete = nfx.internal.metadataComplete(report);
             status.pixels_complete = collection.pixelsLoaded;
-        end
-
-        function template = template(file)
-            records = file.tre_records;
-            records(ismember({records.tag}, {'MIMCSA','CAMSDA','MICIDA','TMINTA','MTIMFA'})) = [];
-            texts = file.texts; keep = true(1, numel(texts));
-            for k = 1:numel(texts), keep(k) = ~startsWith(texts(k).header.textid, 'FILE'); end
-            des = file.des; keepDES = true(1, numel(des));
-            for k = 1:numel(des), keepDES(k) = ~strcmp(des(k).header.desid, 'TRE_OVERFLOW'); end
-            template = nfx.File.restoreRead(file.header, nfx.ImageSegment.empty(1, 0), ...
-                texts(keep), des(keepDES), records);
-            template = file.copyLimits(template);
         end
     end
 end

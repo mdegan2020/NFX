@@ -140,6 +140,11 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
         result = mxCreateString("nfx-reader/5");
         return;
     }
+    if (std::strcmp(op, "extendedPrecision") == 0) {
+        require(count == 1, "extendedPrecision takes no arguments.");
+        result = mxCreateLogicalScalar(true);
+        return;
+    }
     if (std::strcmp(op, "j2k") == 0) {
         require(count == 4 || count == 5, "j2k requires bytes, MaxPixels, Threads and optional region.");
         wavelet(args[1], integer(numbers(args[2], 1)[0]),

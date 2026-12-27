@@ -32,14 +32,14 @@ classdef ReaderPerformanceTest < matlab.perftest.TestCase
             resolved = repmat("matlab", size(job.loaded));
             opt = struct('backend', char(job.backend));
             for k = selected
+                if job.mode == "region", h = job.image.header;
+                else, h = file.images(k).header;
+                end
                 if ismember(job.profiles{k}, {'NPJE', 'EPJE'})
                     resolved(k) = string(nfx.internal.waveletBackend( ...
-                        job.backend, job.mode == "region"));
+                        job.backend, job.mode == "region", h.nbpp));
                     if resolved(k) == "matlab", staged = staged + job.bytes(k); end
                 elseif ismember(job.profiles{k}, {'C5', 'M5'})
-                    if job.mode == "region", h = job.image.header;
-                    else, h = file.images(k).header;
-                    end
                     dims = [h.nppbv h.nppbh];
                     whole = dims == 0;
                     shape = job.shape(k, 1:2);
