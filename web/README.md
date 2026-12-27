@@ -2,9 +2,9 @@
 
 Offline, read-only NITF 2.1 metadata for browsers and workers. The package
 has an independent version and uses schema 1. See the [contract](CONTRACT.md)
-and [worker-safe declarations](index.d.ts). NFXW1 supports the minimal
-level-0 SENSRB example in a simple one-image NC file. Later milestones
-extend the same API to other layouts and optional modules.
+and [worker-safe declarations](index.d.ts). NFXW2 indexes NITF 2.1 segments,
+image metadata, TREs and overflow. It reads the basic level-0 sensor.
+Additional SENSRB modules and continuations follow in NFXW3.
 
 ## Build and run offline
 
@@ -89,3 +89,14 @@ Both reject an orphan and a mismatched continuation. Their internal
 diagnostic labels can differ. The comparison preserves these differences
 and checks all 90 public properties, singleton arrays and numeric fill
 paths on each successful result.
+
+
+## External inventory checks
+
+Run `node web/tests/corpus.js path/to/manifest.json` for positive cases
+from a local NFX [interoperability corpus](../tests/interop/README.md).
+The test uses bounded file reads, checks image and segment dimensions
+against the manifest, and verifies that no requested range overlaps
+pixel data. Pixel- and full-file validation negatives have different
+scope and are excluded. Malformed metadata controls run in the ordinary
+test suite. All source products, extracted bytes and reports stay local.

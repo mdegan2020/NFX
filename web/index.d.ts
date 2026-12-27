@@ -30,7 +30,7 @@ export type ErrorCode = "InvalidInput" | "InvalidModule" | "IOError" | "Resource
 
 export class NfxError extends Error {
     readonly code: ErrorCode;
-    readonly scope: "module" | "input" | "file" | "image" | "des" | "text" | "sensrb";
+    readonly scope: "module" | "input" | "file" | "image" | "graphic" | "des" | "text" | "sensrb";
     readonly segment: number | null;
     readonly attachment: number | null;
     readonly record: number | null;
@@ -54,7 +54,7 @@ export interface TreLocation {
     /** Absolute first payload byte, immediately following the length field. */
     offset: number;
     length: number;
-    area: "IXSHD" | "UDID" | "XHD" | "UDHD" | "TXSHD";
+    area: "IXSHD" | "UDID" | "XHD" | "UDHD" | "SXSHD" | "TXSHD";
     /** One-based overflow DES number, null for inline data. */
     des: number | null;
 }
@@ -91,6 +91,7 @@ export interface NitfInfo {
     images: ImageInfo[];
     /** File-level TREs. Text metadata is indexed separately. */
     tres: TreLocation[];
+    graphics: { index: number; tres: TreLocation[] }[];
     texts: { index: number; tres: TreLocation[] }[];
     bytesRead: number;
 }

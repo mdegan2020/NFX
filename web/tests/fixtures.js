@@ -234,22 +234,25 @@ export function area(data = "", pointer = 0) {
     return data || pointer ? digits(data.length + 3, 5) + digits(pointer, 3) + data : "00000";
 }
 
-export function image(extended = "", level = 1, user = "") {
+export function image(extended = "", level = 1, user = "", pointers = {}) {
     return "IMIMAGE     20260917000000" + " ".repeat(97) + "U" + " ".repeat(166)
         + "0" + " ".repeat(42) + "0000000100000001INTMONO    VIS     08R 0NC1M       N   0"
         + "0B000100010001000108" + digits(level, 3) + "00000000000001.0 "
-        + area(user) + area(extended);
+        + area(user, pointers.user) + area(extended, pointers.extended);
 }
 
-export function container(images, { texts = [], des = [], user = "", extended = "" } = {}) {
+export function container(images, {
+    texts = [], des = [], user = "", extended = "", graphics = [], res = [], pointers = {},
+} = {}) {
     const table = (segments, a, b) => digits(segments.length, 3)
         + segments.map(([h, data]) => digits(h.length, a) + digits(data.length, b)).join("");
     const head = "NITF02.1003BF01ORIGIN    20260917000000" + " ".repeat(80)
         + "U" + " ".repeat(166) + "00000000000\x01\x02\x03" + " ".repeat(42);
-    const directory = table(images, 6, 10) + "000000" + table(texts, 4, 5)
-        + table(des, 4, 9) + "000" + area(user) + area(extended);
+    const directory = table(images, 6, 10) + table(graphics, 4, 6) + "000" + table(texts, 4, 5)
+        + table(des, 4, 9) + table(res, 4, 7)
+        + area(user, pointers.user) + area(extended, pointers.extended);
     const hl = head.length + 18 + directory.length;
-    const all = [...images, ...texts, ...des];
+    const all = [...images, ...graphics, ...texts, ...des, ...res];
     const fl = all.reduce((n, [h, data]) => n + h.length + data.length, hl);
     return head + digits(fl, 12) + digits(hl, 6) + directory + all.flat().join("");
 }
@@ -258,3 +261,27 @@ export const multiple = container([
     [image(tre(minimal) + split.map(s => tre(s)).join("")), "X"],
     [image(tre(full), 2), "Y"],
 ]);
+
+
+export function descriptor(owner, item = 1) {
+    const id = owner ? "TRE_OVERFLOW" : "XML_DATA_CONTENT";
+    const header = "DE" + id.padEnd(25) + "01U" + " ".repeat(166);
+    return header + (owner ? owner.padEnd(6) + digits(item, 3) : "") + "0000";
+}
+
+export const textHeader = (records, pointer) =>
+    "TE" + " ".repeat(104) + "U" + " ".repeat(166) + "0STA" + area(records, pointer);
+export const graphicHeader = (records, pointer) =>
+    "SY" + " ".repeat(30) + "U" + " ".repeat(166) + "0" + " ".repeat(53) + area(records, pointer);
+
+export const overflowFile = container([
+    [image(tre(minimal), 1, tre(split[0]), { user: 2 }), "X"],
+    [image("", 2, "", { extended: 4 }), "Y"],
+], {
+    des: [
+        [descriptor(), "opaque-des"],
+        [descriptor("UDID"), tre(split[1])],
+        [descriptor(), "more-des"],
+        [descriptor("IXSHD", 2), tre(full) + tre(minimal)],
+    ],
+});

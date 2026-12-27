@@ -50,7 +50,9 @@ Physical SENSRB payloads have the NFX limit of 99,985 bytes. Unsupported
 layouts or actual address-space limits produce explicit diagnostics.
 
 Follow the MATLAB owner order of extended, user-defined, then overflow
-records. A direct leading instance starts an attachment. Only contiguous
+records. With two overflow areas the extended overflow precedes the user
+overflow. The graphics and text arrays list their own envelopes. A
+direct leading instance starts an attachment. Only contiguous
 continuations with matching repeated context extend it. Overflow pointers
 must match the DES type, owner and item. Report unknown tags and their
 locations without interpreting them. Nested wrappers, sensor-model
