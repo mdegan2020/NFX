@@ -22,6 +22,12 @@ IMPLEMENTATION_PLAN.md
 /coverage-report/
 /artifacts/
 /output/pdf/
+/web/node_modules/
+/web/dist/
+/web/tests/output/
+/web/tests/data/
+/web/coverage/
+/web/*.tgz
 /manuals/__pycache__/
 *.[Nn][Tt][Ff]
 *.[Nn][Ii][Tt][Ff]
