@@ -2,9 +2,13 @@
 
 Offline, read-only NITF 2.1 metadata for browsers and workers. The package
 has an independent version and uses schema 1. See the [contract](CONTRACT.md)
-and [worker-safe declarations](index.d.ts). NFXW2 indexes NITF 2.1 segments,
-image metadata, TREs and overflow. It reads the basic level-0 sensor.
-Additional SENSRB modules and continuations follow in NFXW3.
+and [worker-safe declarations](index.d.ts). The reader indexes NITF 2.1
+segments, image metadata, TREs and overflow. It decodes all fifteen
+SENSRB modules, including split time series, numeric and text samples,
+and both original and resolved uncertainty targets. See
+[values and provenance](CONTRACT.md#values-and-provenance) for audit
+offsets, unknown fills and logical group numbering. Structural checks
+leave camera geometry and timeline admission to the caller.
 
 ## Build and run offline
 
@@ -100,3 +104,7 @@ against the manifest, and verifies that no requested range overlaps
 pixel data. Pixel- and full-file validation negatives have different
 scope and are excluded. Malformed metadata controls run in the ordinary
 test suite. All source products, extracted bytes and reports stay local.
+
+Add `--decode` to process every inventoried SENSRB. This independently
+slices the listed payloads, checks the physical-to-logical mapping and
+reports the total number of attachments, records and time samples.

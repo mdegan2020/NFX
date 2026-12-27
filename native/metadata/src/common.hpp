@@ -70,5 +70,6 @@ private:
 };
 
 std::string errorJson(const Error& error);
+bool realNumber(View word, double& value);
 bool decimal(View word, char format, double& value);
 } // namespace nfx::metadata::detail

@@ -95,9 +95,36 @@ std::string errorJson(const Error& e) {
     return j.data;
 }
 
+// Also used to identify numeric additional-parameter targets. These
+// rows are arbitrary fixed-width ASCII, outside the BCS-N grammar.
+bool realNumber(View word, double& value) {
+    if (word.empty() || word.size() > 999) return false;
+    if (word.front() == '+') {
+        word.remove_prefix(1);
+        if (word.empty() || word.front() == '-' || word.front() == '+') return false;
+    }
+#if defined(__wasm__)
+    // WASI libc has only the C numeric locale. SDK 25 lacks floating from_chars.
+    if (word.find_first_not_of("0123456789.eE+-") != View::npos) return false;
+    char buffer[1000] = {};
+    std::copy(word.begin(), word.end(), buffer);
+    char* last = nullptr;
+    value = std::strtod(buffer, &last);
+    if (last != buffer + word.size()) return false;
+    if (value == 0 && word.substr(0, word.find_first_of("Ee")).find_first_of("123456789") != View::npos)
+        return false;
+#else
+    const auto last = word.data() + word.size();
+    const auto parsed = std::from_chars(word.data(), last, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != last) return false;
+#endif
+    return std::isfinite(value);
+}
+
 // Parse the wire grammar before conversion. Latitude and longitude require
 // an explicit sign. Only exponential fields permit leading spaces or E.
 bool decimal(View word, char format, double& value) {
+    const auto width = word.size();
     if (format == 'E') {
         while (!word.empty() && word.front() == ' ') word.remove_prefix(1);
     }
@@ -126,20 +153,20 @@ bool decimal(View word, char format, double& value) {
             dot == 0 || mantissa.substr(0, dot - 1).find_first_not_of('0') != View::npos)
             return false;
     }
-    if (word.front() == '+') word.remove_prefix(1);
-#if defined(__wasm__)
-    // WASI libc has only the C numeric locale. SDK 25 lacks floating from_chars.
-    char buffer[25] = {};
-    std::copy(word.begin(), word.end(), buffer);
-    char* last = nullptr;
-    value = std::strtod(buffer, &last);
-    if (last != buffer + word.size()) return false;
-#else
-    const auto last = word.data() + word.size();
-    const auto parsed = std::from_chars(word.data(), last, value);
-    if (parsed.ec != std::errc{} || parsed.ptr != last) return false;
-#endif
-    return std::isfinite(value) && (e == View::npos || value == 0 || mantissa[dot - 1] != '0');
+    if (!realNumber(word, value)) return false;
+    if (format != 'E' || value == 0) return true;
+    if (e != View::npos && mantissa[dot - 1] == '0') return false;
+    // A normalized mantissa must still fit on replay. Reserve one byte
+    // for a point, three for Edd and one more for each negative sign.
+    const auto magnitude = std::abs(value);
+    if (magnitude < 1e-99 || magnitude >= 1e100) return false;
+    auto significant = mantissa;
+    while (!significant.empty() && (significant.front() == '0' || significant.front() == '.'))
+        significant.remove_prefix(1);
+    while (!significant.empty() && (significant.back() == '0' || significant.back() == '.'))
+        significant.remove_suffix(1);
+    const auto used = static_cast<std::size_t>(std::count_if(significant.begin(), significant.end(), digit));
+    return used + 4 + (value < 0) + (magnitude < 1) <= width;
 }
 
 } // namespace nfx::metadata::detail

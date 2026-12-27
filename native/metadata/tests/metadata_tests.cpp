@@ -43,6 +43,31 @@ void indexExample(const std::string& sensor) {
     require(index.json.find("\"offset\":857") != std::string::npos, "absolute payload offset");
 }
 
+void seriesExample(const std::string& sensor) {
+    const auto first = sensor.substr(0, 297)
+        + "000210a000100000000000100000000110a0001000000000001000000002"
+          "0000112d2.1     -----------0.00000E00000";
+    const auto second = "NNNN" + sensor.substr(207, 86)
+        + "NNNN000110a000100000000000000000000300000000";
+    const auto result = decodeSensrb({first, second});
+    require(result && result.json.find("\"numeric\":[1,2,3]") != std::string::npos, "ordered series");
+    require(result.json.find("\"time_stamp_time\":[1,1,0]") != std::string::npos, "duplicate times");
+    require(result.json.find("\"originalReference\":\"12d2.1\"") != std::string::npos, "raw target");
+    require(result.json.find("\"resolvedReference\":\"12d1.2\"") != std::string::npos, "mapped target");
+    auto wrong = first;
+    wrong.replace(wrong.find("12d2.1"), 6, "12d2.2");
+    require(decodeSensrb({wrong, second}).error.code == "InvalidReference", "cross-record target");
+    auto mismatch = second;
+    mismatch[34] = '1';
+    const auto error = decodeSensrb({first, mismatch}).error;
+    require(error.code == "InvalidContinuation" && error.offset == 32 && error.record == 2, "context");
+    require(decodeSensrb({first, first}).error.code == "AmbiguousSelection", "two leaders");
+    for (std::size_t i = 0; i < second.size(); ++i) {
+        const auto bad = decodeSensrb({first, std::string_view(second).substr(0, i)});
+        require(!bad && bad.error.offset == i && bad.error.record == 2, "short continuation");
+    }
+}
+
 int main() {
     const std::string sensor =
         "YTEST SENSOR              --------------------------------"
@@ -57,6 +82,7 @@ int main() {
     require(!decodeSensrb({}), "no records");
     for (std::size_t i = 0; i < sensor.size(); ++i)
         require(!decodeSensrb({std::string_view(sensor).substr(0, i)}), "short record");
+    seriesExample(sensor);
     indexExample(sensor);
     Index shortFile(100);
     require(!shortFile.request().length && !shortFile.finish(), "short header");

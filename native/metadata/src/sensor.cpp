@@ -1,10 +1,13 @@
-#include "common.hpp"
+#include "sensor_fields.hpp"
+#include <charconv>
 #include <cmath>
 #include <initializer_list>
 
 namespace nfx::metadata {
 namespace {
 using namespace detail;
+using namespace sensor;
+using std::size_t;
 
 bool oneOf(View value, std::initializer_list<View> choices) {
     return std::find(choices.begin(), choices.end(), value) != choices.end();
@@ -31,11 +34,69 @@ bool date(View s) {
     return pair(6) >= 1 && pair(6) <= last;
 }
 
+bool validText(const Field& f, View word) {
+    if (word.empty() || fill(word)) return false;
+    if (f.id == "02i" || f.id == "07e") return oneOf(word, {"Y", "N"});
+    if (f.id == "03a") return oneOf(word, {"mm", "px"});
+    if (f.id == "04a")
+        return oneOf(word, {"Single Frame", "Multi-Frame", "Single MIDSI", "Multi-MIDSI",
+                            "Pushbroom", "Whiskbroom"});
+    if (f.id == "04b") return word.size() == 3 && digits(word);
+    return f.format != 'D' || date(word);
+}
+
+std::string ordinal(size_t n) {
+    char digits[24];
+    const auto result = std::to_chars(digits, digits + sizeof(digits), n);
+    return std::string(digits, result.ptr);
+}
+
+size_t indexValue(View digitsOnly) {
+    if (!digits(digitsOnly)) return 0;
+    size_t n = 0;
+    for (char d : digitsOnly) n = n * 10 + (d - '0');
+    return n;
+}
+
+struct Value {
+    double number = missing;
+    View text;
+    U64 offset = 0;
+};
+
+struct Series {
+    View type;
+    std::vector<double> positions, columns, values;
+    std::vector<View> text;
+};
+
+struct Run {
+    size_t group, first, count;
+};
+
+struct Uncertainty {
+    U64 offset;
+    View first, second;
+    double value;
+};
+
 struct Sensor {
     Error error;
     Json fields, unknowns, groups, refs;
     View geo, angle;
     unsigned level = 0;
+    std::array<Value, std::size(table)> scalars{};
+    std::array<bool, 16> present{};
+    std::vector<std::array<std::vector<double>, std::size(points)>> pointValues;
+    std::vector<Series> times, pixels;
+    std::vector<Run> leaderRuns;
+    std::vector<Uncertainty> uncertainties;
+    std::vector<std::vector<View>> parameters;
+    std::array<double, 6> atAnchor{};
+    std::array<bool, 6> mentioned{};
+
+    const Value& value(View id) const { return scalars[slot(id)]; }
+    double scalar(View id) const { return value(id).number; }
 
     void unknown(Cursor& c, View path, View raw, bool numeric) {
         unknowns.object();
@@ -116,75 +177,451 @@ struct Sensor {
             c.fail("InvalidPayload", "Invalid generation time", "generation_time", 194);
     }
 
-    void basic(Cursor& c) {
-        auto absent = [&](View name, View key) {
-            if (c.flag(name)) c.fail("UnsupportedFeature", "Optional module in basic reader", key, c.pos - 1);
-        };
-        absent("sensor_array", "detection");
-        absent("sensor_calibration", "calibration_unit");
-        absent("image_formation", "method");
-        constexpr double inf = std::numeric_limits<double>::infinity();
-        const auto time = numeric(c, "reference_time", 12, 'N', -inf, inf, true);
-        const auto row = numeric(c, "reference_row", 8, 'N', -inf, inf, true);
-        const auto col = numeric(c, "reference_column", 8, 'N', -inf, inf, true);
-        if (std::isnan(time) && (std::isnan(row) || std::isnan(col)))
-            c.fail("InvalidPayload", "Missing reference", "reference_time", 207);
-        const bool geodetic = geo == "G";
-        numeric(c, "latitude_or_x", 11, geodetic ? 'L' : 'N', geodetic ? -90 : -inf, geodetic ? 90 : inf);
-        numeric(c, "longitude_or_y", 12, geodetic ? 'O' : 'N', geodetic ? -180 : -inf, geodetic ? 180 : inf);
-        numeric(c, "altitude_or_z", 11, 'N', -inf, inf);
-        for (auto key : {"sensor_x_offset","sensor_y_offset","sensor_z_offset"})
-            numeric(c, key, 8, 'N', -inf, inf);
-        for (auto key : {"angles","unit_vectors","quaternion","velocity"}) absent(key, key);
-        if (level)
-            c.fail("UnsupportedFeature", "Nonzero content level", "content_level", 125);
-        auto noGroups = [&](std::size_t width, View key) {
+
+    Value sample(Cursor& c, const Field& f, bool dynamic = false, View pointPath = {}) {
+        Value out;
+        out.offset = c.at();
+        const auto raw = c.text(f.width, f.name);
+        if (error) return out;
+        if (f.optional && !dynamic && fill(raw)) {
+            if (pointPath.empty()) unknown(c, "/" + std::string(f.name), raw, !f.isText());
+            else unknown(c, pointPath, raw, true);
+        } else if (f.isText()) {
+            out.text = dynamic ? raw : trimRight(raw);
+            if (!validText(f, trimRight(raw)))
+                c.fail("InvalidPayload", "Invalid text field", f.name, out.offset);
+        } else if (!number(raw, f, out.number)) {
+            c.fail("InvalidPayload", "Invalid sensor value", f.name, out.offset);
+        }
+        return out;
+    }
+
+    // Omitted modules keep their public fields. Only physically encoded
+    // all-dash tokens enter the fill audit.
+    void module(Cursor& c, size_t id, View name = {}) {
+        const bool repeat = c.record != 1;
+        const auto marker = c.at();
+        const auto included = name.empty() || c.flag(name);
+        if (repeat && !name.empty() && included)
+            c.fail("InvalidContinuation", "Extra module in continuation", name, marker);
+        if (error || (repeat && !included)) return;
+        present[id] = included;
+        const auto first = std::find_if(std::begin(table), std::end(table), [&](const auto& f) {
+            return indexValue(f.id.substr(0, 2)) == id;
+        });
+        for (auto it = first; it != std::end(table) && !error; ++it) {
+            if (it->id.substr(0, 2) != first->id.substr(0, 2)) break;
+            const auto f = adjusted(*it, geo, angle);
+            auto& stored = scalars[it - std::begin(table)];
+            const auto next = included ? sample(c, f) : Value{};
+            if (error) return;
+            if (repeat) {
+                if (next.number != stored.number &&
+                    !(std::isnan(next.number) && std::isnan(stored.number)))
+                    c.fail("InvalidContinuation", "Repeated context differs", f.name, next.offset);
+                continue;
+            }
+            stored = next;
+            if (f.id == "04k") {
+                fields.key("transform_param");
+                fields.array();
+                const auto count = included ? static_cast<size_t>(next.number) : 0;
+                for (size_t i = 0; i < count && !error; ++i) {
+                    ++it;
+                    auto& item = scalars[it - std::begin(table)];
+                    item = sample(c, *it);
+                    fields.number(item.number);
+                }
+                fields.close();
+                break;
+            }
+            fields.key(f.name);
+            if (f.isText()) fields.text(next.text);
+            else fields.number(next.number);
+        }
+    }
+
+    void fixed(Cursor& c) {
+        module(c, 2, "sensor_array");
+        module(c, 3, "sensor_calibration");
+        module(c, 4, "image_formation");
+        module(c, 5);
+        module(c, 6);
+        module(c, 7, "angles");
+        module(c, 8, "unit_vectors");
+        module(c, 9, "quaternion");
+        module(c, 10, "velocity");
+        if (error || c.record != 1) return;
+        if (std::isnan(scalar("05a")) &&
+            (std::isnan(scalar("05b")) || std::isnan(scalar("05c"))))
+            c.fail("InvalidPayload", "Missing reference", "reference_time", value("05a").offset);
+        for (auto id : {"07f", "07g", "07h"})
+            if (value("07e").text == "Y" && std::isnan(scalar(id)))
+                c.fail("InvalidPayload", "Platform angle required", table[slot(id)].name, value(id).offset);
+        const bool frame = oneOf(value("04a").text, {"Single Frame", "Single MIDSI"});
+        for (auto id : {"04e", "04f", "04i", "04j"}) {
+            const auto bound = scalar(oneOf(id, {"04e", "04i"}) ? "04c" : "04d");
+            if (present[4] && (scalar(id) > bound ||
+                (frame && oneOf(id, {"04e", "04f"}) && scalar(id) != bound)))
+                c.fail("InvalidPayload", "Invalid array bounds", table[slot(id)].name, value(id).offset);
+        }
+        for (size_t i = 0; i < atAnchor.size(); ++i) atAnchor[i] = scalars[slot("06a") + i].number;
+    }
+
+    void requirements(Cursor& c) {
+        const auto method = value("04a").text;
+        const auto scanner = oneOf(method, {"Pushbroom", "Whiskbroom"});
+        const auto moving = scanner || oneOf(method, {"Multi-Frame", "Multi-MIDSI"});
+        // Same level-8 scanner exception as the MATLAB reader (Z.5.1-1).
+        const auto velocity = present[10] || (level == 8 && scanner);
+        if ((level % 2 && pointValues.empty()) ||
+            (level >= 2 && !(present[2] && present[4])) ||
+            (level >= 4 && !(present[7] || present[8] || present[9])) ||
+            (level >= 4 && moving && (!velocity || (times.empty() && pixels.empty()))) ||
+            (level >= 6 && uncertainties.empty()) || (level >= 8 && !present[3]))
+            c.fail("InvalidPayload", "Content level requires more modules", "content_level", 125);
+    }
+
+    size_t groupCount(Cursor& c, size_t id, View key) {
+        const auto start = c.at();
+        const auto count = static_cast<size_t>(c.integer(id < 14 ? 2 : 3, key));
+        if (c.record != 1 && ((id == 12) != (count != 0)))
+            c.fail("InvalidContinuation", "Expected only time series in continuation", key, start);
+        return count;
+    }
+
+    size_t samples(Cursor& c, size_t width, size_t stride, View name) {
+        const auto n = static_cast<size_t>(c.integer(width, name, 1));
+        if (!stride || n > c.left() / stride)
+            c.fail("InvalidPayload", "Insufficient sample bytes", name, c.bytes.size());
+        return error ? 0 : n;
+    }
+
+    void run(const Cursor& c, size_t module, size_t physical, Run data, size_t stride) {
+        groups.object();
+        groups.put("module", module);
+        groups.put("physicalRecord", c.record);
+        groups.put("physicalGroup", physical);
+        groups.put("logicalGroup", data.group);
+        groups.put("firstLogicalSample", data.first);
+        groups.put("count", data.count);
+        groups.put("offset", c.at());
+        groups.put("stride", stride);
+        groups.end();
+    }
+
+    void numbers(View key, const std::vector<double>& array) {
+        fields.key(key);
+        fields.array();
+        for (const auto x : array) fields.number(x);
+        fields.close();
+    }
+
+    void pointData(Cursor& c) {
+        const auto n = groupCount(c, 11, "point_data");
+        if (c.record != 1) return;
+        fields.key("point_data");
+        fields.array();
+        for (size_t k = 0; k < n && !error; ++k) {
             const auto start = c.at();
-            if (c.integer(width, key)) c.fail("UnsupportedFeature", "Repeating group", key, start);
-        };
-        noGroups(2, "point_data");
-        noGroups(2, "time_stamped_data");
-        noGroups(2, "pixel_referenced_data");
-        noGroups(3, "uncertainty_data");
-        noGroups(3, "additional_parameter_data");
-        for (auto key : {"detection","calibrated","calibration_unit","calibration_date",
-                         "method","mode","platform_relative"})
-            fields.put(key, "");
-        for (auto key : {
-            "row_detectors","column_detectors","row_metric","column_metric","focal_length",
-            "row_fov","column_fov","principal_point_offset_x","principal_point_offset_y",
-            "radial_distort_1","radial_distort_2","radial_distort_3","radial_distort_limit",
-            "decent_distort_1","decent_distort_2","affinity_distort_1","affinity_distort_2",
-            "row_count","column_count","row_set","column_set","row_rate","column_rate",
-            "first_pixel_row","first_pixel_column","sensor_angle_model","sensor_angle_1",
-            "sensor_angle_2","sensor_angle_3","platform_heading","platform_pitch","platform_roll",
-            "icx_north_or_x","icx_east_or_y","icx_down_or_z","icy_north_or_x","icy_east_or_y",
-            "icy_down_or_z","icz_north_or_x","icz_east_or_y","icz_down_or_z","attitude_q1",
-            "attitude_q2","attitude_q3","attitude_q4","velocity_north_or_x","velocity_east_or_y",
-            "velocity_down_or_z"}) { fields.key(key); fields.null(); }
-        for (auto key : {"transform_param","point_data","time_stamped_data","pixel_referenced_data",
-                         "uncertainty_data","additional_parameter_data"}) {
-            fields.key(key); fields.array(); fields.close();
+            const auto name = trimRight(c.text(25, "point_set_type"));
+            if (!oneOf(name, {"Sensor Aimpoint", "Image Center", "Image Footprint", "Ground Area",
+                             "Ground Points", "Point of Interest", "Area of Interest", "LRF Measurements"}))
+                c.fail("InvalidPayload", "Unknown point set", "point_set_type", start);
+            const auto count = samples(c, 3, 51, "point_count");
+            if (error) return;
+            run(c, 11, k + 1, {k + 1, 1, count}, 51);
+            auto& data = pointValues.emplace_back();
+            for (size_t j = 0; j < count && !error; ++j) {
+                for (size_t p = 0; p < data.size(); ++p) {
+                    const auto& f = points[p];
+                    std::string path;
+                    if (f.optional && fill(c.bytes.substr(c.pos, f.width)))
+                        path = "/point_data/" + ordinal(k) + "/" + std::string(f.name) + "/" + ordinal(j);
+                    data[p].push_back(sample(c, f, false, path).number);
+                }
+            }
+            fields.object();
+            fields.put("point_set_type", name);
+            for (size_t p = 0; p < data.size(); ++p) numbers(points[p].name, data[p]);
+            fields.end();
+        }
+        fields.close();
+    }
+
+    // An explicit sample at the reference pixel (or time when no pixel
+    // is supplied) can supersede a field of module 6. A continuation
+    // which omits that field must not silently reset its reference state.
+    void anchor(const Field& f, bool time, double x, double y, double v) {
+        if (f.id.substr(0, 2) != "06") return;
+        const auto i = static_cast<size_t>(f.id[2] - 'a');
+        mentioned[i] = true;
+        const auto pixel = std::isfinite(scalar("05b")) && std::isfinite(scalar("05c"));
+        if (pixel ? !time && x == scalar("05b") && y == scalar("05c") :
+                    time && x == scalar("05a"))
+            atAnchor[i] = v;
+    }
+
+    void dynamicData(Cursor& c, bool time) {
+        auto& series = time ? times : pixels;
+        const auto moduleId = time ? 12 : 13;
+        const auto n = groupCount(c, moduleId, time ? "time_stamped_data" : "pixel_referenced_data");
+        for (size_t k = 1; k <= n && !error; ++k) {
+            const auto key = time ? "time_stamp_type" : "pixel_reference_type";
+            const auto start = c.at();
+            const auto type = c.text(3, key);
+            const auto index = slot(type);
+            if (index == std::size(table)) {
+                c.fail("InvalidPayload", "Unknown dynamic type", key, start);
+                return;
+            }
+            const auto f = adjusted(table[index], geo, angle);
+            const auto stride = f.width + (time ? 12 : 16);
+            const auto count = samples(c, 4, stride, time ? "time_stamp_count" : "pixel_reference_count");
+            if (error) return;
+            auto group = series.size();
+            if (time) {
+                for (size_t i = 0; i < series.size(); ++i) {
+                    if (series[i].type == type) { group = i; break; }
+                }
+            }
+            if (group == series.size()) series.emplace_back().type = type;
+            auto& data = series[group];
+            const Run location{group + 1, data.positions.size() + 1, count};
+            run(c, moduleId, k, location, stride);
+            if (c.record == 1 && time) leaderRuns.push_back(location);
+            for (size_t j = 0; j < count && !error; ++j) {
+                const auto x = time ? sample(c, {"12c", "time_stamp_time", 12}).number
+                                    : sample(c, {"13c", "pixel_reference_row", 8}).number;
+                const auto y = time ? missing : sample(c, {"13d", "pixel_reference_column", 8}).number;
+                const auto item = sample(c, f, true);
+                data.positions.push_back(x);
+                if (!time) data.columns.push_back(y);
+                if (f.isText()) data.text.push_back(item.text);
+                else data.values.push_back(item.number);
+                anchor(f, time, x, y, item.number);
+            }
+        }
+    }
+
+    void writeSeries(bool time) {
+        fields.key(time ? "time_stamped_data" : "pixel_referenced_data");
+        fields.array();
+        for (const auto& group : time ? times : pixels) {
+            fields.object();
+            fields.put(time ? "time_stamp_type" : "pixel_reference_type", group.type);
+            numbers(time ? "time_stamp_time" : "pixel_reference_row", group.positions);
+            if (!time) numbers("pixel_reference_column", group.columns);
+            fields.key(time ? "time_stamp_value" : "pixel_reference_value");
+            fields.object();
+            numbers("numeric", group.values);
+            fields.key("text");
+            fields.array();
+            for (auto row : group.text) fields.text(row);
+            fields.close();
+            fields.end();
+            fields.end();
+        }
+        fields.close();
+    }
+
+    void uncertaintyData(Cursor& c) {
+        const auto n = groupCount(c, 14, "uncertainty_data");
+        for (size_t k = 0; k < n && !error; ++k) {
+            const auto start = c.at();
+            const auto first = trimRight(c.text(11, "uncertainty_first_type"));
+            auto second = c.text(11, "uncertainty_second_type");
+            if (fill(second)) {
+                unknown(c, "/uncertainty_data/" + ordinal(k) + "/uncertainty_second_type", second, false);
+                second = {};
+            } else {
+                second = trimRight(second);
+                if (second.empty())
+                    c.fail("InvalidReference", "Expected second target or dash fill",
+                           "uncertainty_second_type", start + 11);
+            }
+            const auto sigma = sample(c, {"14c", "uncertainty_value", 10, 'E'});
+            uncertainties.push_back({start, first, second, sigma.number});
+        }
+    }
+
+    void additional(Cursor& c) {
+        const auto n = groupCount(c, 15, "additional_parameter_data");
+        if (c.record != 1) return;
+        fields.key("additional_parameter_data");
+        fields.array();
+        for (size_t k = 1; k <= n && !error; ++k) {
+            const auto start = c.at();
+            const auto name = trimRight(c.text(25, "parameter_name"));
+            if (name.empty()) c.fail("InvalidPayload", "Empty parameter name", "parameter_name", start);
+            const auto width = static_cast<size_t>(c.integer(3, "parameter_size", 1));
+            const auto count = samples(c, 4, width, "parameter_count");
+            if (error) return;
+            run(c, 15, k, {k, 1, count}, width);
+            fields.object();
+            fields.put("parameter_name", name);
+            fields.put("parameter_size", width);
+            fields.key("parameter_value");
+            fields.array();
+            auto& rows = parameters.emplace_back();
+            for (size_t j = 0; j < count && !error; ++j) {
+                const auto row = c.text(width, "parameter_value");
+                rows.push_back(row);
+                fields.text(row);
+            }
+            fields.close();
+            fields.end();
+        }
+        fields.close();
+    }
+
+    // Resolve in the leader's physical numbering, before any continuation
+    // can contribute a sample to the consolidated time series.
+    bool loopTarget(View id, size_t& group, size_t& index) const {
+        if (!group || !index) return false;
+        if (id >= "11c" && id <= "11h" && group <= pointValues.size()) {
+            const auto& data = pointValues[group - 1][id[2] - 'c'];
+            return index <= data.size() && std::isfinite(data[index - 1]);
+        }
+        if (oneOf(id, {"12c", "12d"}) && group <= leaderRuns.size()) {
+            const auto entry = leaderRuns[group - 1];
+            if (index > entry.count) return false;
+            group = entry.group;
+            index += entry.first - 1;
+            return id == "12c" || index <= times[group - 1].values.size();
+        }
+        if (oneOf(id, {"13c", "13d", "13e"}) && group <= pixels.size()) {
+            const auto& data = pixels[group - 1];
+            return index <= (id == "13e" ? data.values : data.positions).size();
+        }
+        if (id == "15d" && group <= parameters.size() && index <= parameters[group - 1].size()) {
+            auto raw = trimRight(parameters[group - 1][index - 1]);
+            while (!raw.empty() && raw.front() == ' ') raw.remove_prefix(1);
+            double number;
+            return realNumber(raw, number);
+        }
+        return false;
+    }
+
+    std::string resolve(Cursor& c, size_t entry, View original, U64 offset, bool first) {
+        const auto id = original.substr(0, 3);
+        const auto index = slot(id);
+        const auto dot = original.find('.', 3);
+        std::string resolved(original);
+        size_t group = 0, item = 0;
+        if (dot != View::npos) {
+            group = indexValue(original.substr(3, dot - 3));
+            item = indexValue(original.substr(dot + 1));
+        }
+        auto logical = group;
+        auto sampleNumber = item;
+        // 04k counts transforms. It can appear in a dynamic series but
+        // is not a numeric scalar uncertainty target in the public model.
+        const bool known = original.size() == 3 && id != "04k" &&
+                           index < scalars.size() && std::isfinite(scalars[index].number);
+        if (known) {
+            // Both group and sample are null.
+        } else if (dot != View::npos && loopTarget(id, logical, sampleNumber)) {
+            resolved = std::string(id) + ordinal(logical) + "." + ordinal(sampleNumber);
+        } else {
+            c.fail("InvalidReference", "Expected a known numeric target in the first record",
+                   first ? "uncertainty_first_type" : "uncertainty_second_type", offset);
+            return {};
+        }
+        refs.object();
+        refs.put("uncertainty", entry);
+        refs.put("side", first ? "first" : "second");
+        refs.put("originalReference", original);
+        refs.put("resolvedReference", resolved);
+        refs.put("offset", offset);
+        refs.put("physicalRecord", 1);
+        refs.optional("physicalGroup", group);
+        refs.optional("physicalSample", item);
+        refs.optional("logicalGroup", logical);
+        refs.optional("logicalSample", sampleNumber);
+        refs.end();
+        return resolved;
+    }
+
+    void resolveUncertainties(Cursor& c) {
+        fields.key("uncertainty_data");
+        fields.array();
+        size_t entry = 0;
+        for (const auto& u : uncertainties) {
+            const auto a = resolve(c, ++entry, u.first, u.offset, true);
+            const auto b = u.second.empty() ? std::string{} : resolve(c, entry, u.second, u.offset + 11, false);
+            if (error) return;
+            const auto sigma = b.empty() || a == b;
+            if (sigma ? u.value < 0 : std::abs(u.value) > 1) {
+                c.fail("InvalidPayload", "Invalid standard deviation or correlation",
+                       "uncertainty_value", u.offset + 22);
+                return;
+            }
+            fields.object();
+            fields.put("uncertainty_first_type", a);
+            fields.put("uncertainty_second_type", b);
+            fields.key("uncertainty_value");
+            fields.number(sigma && u.value == 0 ? 1e-100 : u.value);
+            fields.end();
+        }
+        fields.close();
+    }
+
+    void record(Cursor& c) {
+        if (c.bytes.size() > 99985)
+            c.fail("InvalidPayload", "Payload too large", "cel", 0);
+        const bool leader = c.flag("general_data");
+        if (error) return;
+        if (leader && c.record != 1)
+            c.fail("AmbiguousSelection", "Multiple leading records", "general_data", 0);
+        if (!leader && c.record == 1)
+            c.fail("InvalidContinuation", "Missing leading record", "general_data", 0);
+        if (error) return;
+        if (leader) general(c);
+        if (error) return;
+        fixed(c);
+        if (error) return;
+        mentioned.fill(false);
+        pointData(c);
+        dynamicData(c, true);
+        dynamicData(c, false);
+        uncertaintyData(c);
+        additional(c);
+        if (error) return;
+        if (c.left()) c.fail("InvalidPayload", "Trailing payload data", "payload", c.at());
+        if (leader) {
+            resolveUncertainties(c);
+        } else {
+            U64 position = 32;
+            for (size_t i = 0; i < mentioned.size(); ++i) {
+                const auto& f = table[slot("06a") + i];
+                if (!mentioned[i] && atAnchor[i] != scalar(f.id))
+                    c.fail("InvalidContinuation", "Repeated position conflicts with an earlier sample",
+                           f.name, position);
+                position += f.width;
+            }
         }
     }
 
     Result decode(const std::vector<View>& payloads) {
         if (payloads.empty()) return {{}, {"InvalidInput","No records","input","records"}};
-        if (payloads.size() != 1)
-            return {{}, {"UnsupportedFeature","Multiple records","sensrb","records",0,2}};
         fields.object();
         fields.put("cetag","SENSRB");
-        fields.put("cel", payloads.front().size());
+        fields.key("cel");
+        if (payloads.size() == 1) fields.integer(payloads.front().size());
+        else fields.null();
         unknowns.array(); groups.array(); refs.array();
-        Cursor c{payloads.front(), error, "sensrb", 0, 1};
-        if (c.bytes.size() > 99985)
-            c.fail("InvalidPayload","Payload too large","cel",0);
-        if (!c.flag("general_data"))
-            c.fail("InvalidContinuation","Missing leading record","general_data",0);
-        general(c);
-        if (!error) basic(c);
-        if (c.left()) c.fail("InvalidPayload","Trailing payload data","payload",c.at());
+        for (size_t i = 0; i < payloads.size(); ++i) {
+            Cursor c{payloads[i], error, "sensrb", 0, i + 1};
+            record(c);
+            if (error) return {{}, error};
+        }
+        Cursor first{payloads.front(), error, "sensrb", 0, 1};
+        requirements(first);
         if (error) return {{}, error};
+        writeSeries(true);
+        writeSeries(false);
+
         fields.end();
         unknowns.close(); groups.close(); refs.close();
 
