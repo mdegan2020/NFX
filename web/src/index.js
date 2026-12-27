@@ -16,8 +16,12 @@ export class NfxError extends Error {
 
 // Use built-in brands so views from another realm work too. A mismatched
 // element type could otherwise make the byte directory disagree with memory.
-const typedArrayName = Object.getOwnPropertyDescriptor(
-    Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+const typedProperty = key => Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(Uint8Array.prototype), key).get;
+const typedArrayName = typedProperty(Symbol.toStringTag);
+const byteLength = typedProperty("byteLength");
+const byteOffset = typedProperty("byteOffset");
+const bufferOf = typedProperty("buffer");
 const isBytes = view => ArrayBuffer.isView(view) && typedArrayName.call(view) === "Uint8Array";
 function isBuffer(value) {
     if (value == null) return false;
@@ -31,20 +35,27 @@ function check(ok, message) {
     if (!ok) throw new NfxError("InvalidInput", message);
 }
 
+// Keep property access on supplied objects inside a diagnostic boundary.
+function argument(access) {
+    try { return access(); }
+    catch { throw new NfxError("InvalidInput", "Cannot access the supplied argument"); }
+}
+
 function limit(options) {
     check(options !== null && typeof options === "object" && !Array.isArray(options),
         "Expected an options object");
-    if (options.maxBytes === undefined) return Number.MAX_SAFE_INTEGER;
-    const n = options.maxBytes;
+    const n = argument(() => options.maxBytes);
+    if (n === undefined) return Number.MAX_SAFE_INTEGER;
     check(Number.isSafeInteger(n) && n >= 0, "maxBytes must be a nonnegative safe integer");
     return n;
 }
 
 function selection(options) {
-    if (!options || options.segment == null || options.attachment == null) {
+    if (Array.isArray(options)) throw new NfxError("AmbiguousSelection", "Select one occurrence");
+    const [segment, attachment] = argument(() => [options?.segment, options?.attachment]);
+    if (segment == null || attachment == null) {
         throw new NfxError("MissingSelection", "Supply segment and attachment");
     }
-    const { segment, attachment } = options;
     for (const index of [segment, attachment]) {
         if (Array.isArray(index)) throw new NfxError("AmbiguousSelection", "Select one occurrence");
         check(Number.isSafeInteger(index) && index > 0, "Selectors must be positive safe integers");
@@ -53,12 +64,32 @@ function selection(options) {
     return { segment, attachment };
 }
 
+// Cache private locations for immutable native files only. A custom
+// range provider or Blob subclass may return different bytes on a later
+// call. Never retain any public inspection result or sensor payload.
+const nativeBlob = globalThis.Blob?.prototype;
+const nativeSlice = nativeBlob?.slice;
+const nativeSize = nativeBlob && Object.getOwnPropertyDescriptor(nativeBlob, "size")?.get;
+function immutable(file) {
+    if (!nativeSize || file.slice !== nativeSlice || Object.hasOwn(file, "size")) return false;
+    const proto = Object.getPrototypeOf(file);
+    if (proto !== nativeBlob && proto !== globalThis.File?.prototype) return false;
+    try { return file.size === nativeSize.call(file); }
+    catch { return false; }
+}
+
 class Source {
     constructor(file, maxBytes, context) {
-        check(file && typeof file.slice === "function" &&
-            Number.isSafeInteger(file.size) && file.size >= 0, "Expected a Blob");
-        this.file = file;
-        this.size = file.size;
+        try {
+            this.file = file;
+            this.size = file?.size;
+            this.slice = file?.slice;
+            this.native = file != null && immutable(file);
+        } catch {
+            throw new NfxError("IOError", "Cannot access file metadata", { scope: "file", ...context });
+        }
+        check(typeof this.slice === "function" &&
+            Number.isSafeInteger(this.size) && this.size >= 0, "Expected a Blob");
         this.max = maxBytes;
         this.context = context;
         this.used = 0;
@@ -76,7 +107,11 @@ class Source {
         this.used += length;
         let bytes;
         try {
-            bytes = new Uint8Array(await this.file.slice(offset, offset + length).arrayBuffer());
+            const slice = this.native ? nativeSlice : this.slice;
+            const chunk = slice.call(this.file, offset, offset + length);
+            const buffer = await chunk.arrayBuffer();
+            if (!isBuffer(buffer)) throw new TypeError();
+            bytes = new Uint8Array(buffer);
         } catch {
             throw new NfxError("IOError", "Cannot read file range", context);
         }
@@ -124,21 +159,26 @@ async function scan(w, source) {
 }
 
 function decode(w, records, maxBytes) {
-    check(Array.isArray(records) && records.length > 0, "Supply one nonempty list of payloads");
+    check(Array.isArray(records), "Supply one nonempty list of payloads");
+    const count = argument(() => records.length);
+    check(Number.isSafeInteger(count) && count > 0, "Supply one nonempty list of payloads");
     const views = [];
     let total = 0;
-    for (let i = 0; i < records.length; ++i) {
-        const view = records[i];
+    for (let i = 0; i < count; ++i) {
+        const view = argument(() => records[i]);
         check(isBytes(view), "Each record must be a Uint8Array payload");
         const where = { scope: "sensrb", offsetKind: "payload", offset: 0, record: i + 1 };
-        if (!view.length || view.length > 99985) {
+        const n = byteLength.call(view);
+        if (!n || n > 99985) {
             throw new NfxError("InvalidPayload", "Invalid SENSRB payload length", where);
         }
-        total += view.length;
-        if (total > maxBytes || total + 4 * records.length > 0xffffffff) {
+        total += n;
+        if (total > maxBytes || total + 4 * count > 0xffffffff) {
             throw new NfxError("ResourceLimit", "Payload exceeds budget or WASM address space", where);
         }
-        views.push(view);
+        // A caller may shadow .length or resize a buffer while a later
+        // array element is evaluated. Lock the intended byte extent.
+        views.push(new Uint8Array(bufferOf.call(view), byteOffset.call(view), n));
     }
     const directory = 4 * views.length;
     const value = scratch(w, total + directory, ptr => {
@@ -146,6 +186,7 @@ function decode(w, records, maxBytes) {
         const data = new Uint8Array(w.memory.buffer, ptr + directory, total);
         let at = 0;
         for (const [index, bytes] of views.entries()) {
+            check(bytes.length > 0, "Payload detached or resized during decoding");
             sizes.setUint32(4 * index, bytes.length, true);
             data.set(bytes, at);
             at += bytes.length;
@@ -175,23 +216,39 @@ function absolute(result, locations, source) {
     return result;
 }
 
-async function read(w, file, options) {
+async function inspect(w, file, options, cache) {
+    const source = new Source(file, limit(options), {});
+    const info = await scan(w, source);
+    if (source.native) {
+        cache.set(file, info.images.map(image => image.sensrb.map(sensor =>
+            sensor.records.map(({ offset, length }) => ({ offset, length })))));
+    }
+    return info;
+}
+
+async function read(w, file, options, cache) {
     const context = selection(options);
     const source = new Source(file, limit(options), context);
-    const info = await scan(w, source);
-    const image = info.images.find(entry => entry.index === context.segment);
-    const sensor = image?.sensrb[context.attachment - 1];
-    if (!sensor) throw new NfxError("MissingSelection", "No such SENSRB", { scope: "image", ...context });
+    const prior = source.native && cache.get(file);
+    let records;
+    if (prior) {
+        records = prior[context.segment - 1]?.[context.attachment - 1];
+    } else {
+        const info = await scan(w, source);
+        const image = info.images.find(entry => entry.index === context.segment);
+        records = image?.sensrb[context.attachment - 1]?.records;
+    }
+    if (!records) throw new NfxError("MissingSelection", "No such SENSRB", { scope: "image", ...context });
     const payloads = [];
-    for (const record of sensor.records) {
+    for (const record of records) {
         payloads.push(await source.read(record.offset, record.length, payloads.length + 1));
     }
     try {
-        return absolute(decode(w, payloads, source.max), sensor.records, source);
+        return absolute(decode(w, payloads, source.max), records, source);
     } catch (error) {
         if (error instanceof NfxError && error.offsetKind === "payload") {
             Object.assign(error, context);
-            error.offset += sensor.records[error.record - 1].offset;
+            error.offset += records[error.record - 1].offset;
             error.offsetKind = "file";
         }
         throw error;
@@ -203,11 +260,11 @@ function diagnostic(error) {
     if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) {
         throw new NfxError("ResourceLimit", "Metadata processing exceeded runtime capacity");
     }
-    throw error;
+    throw new NfxError("InvalidInput", "Unable to process the supplied input");
 }
 
 export async function createNfxMetadata(options) {
-    const wasmBytes = options?.wasmBytes;
+    const wasmBytes = argument(() => options?.wasmBytes);
     check(isBytes(wasmBytes) || isBuffer(wasmBytes),
         "Supply the WASM module bytes");
     let w;
@@ -220,17 +277,20 @@ export async function createNfxMetadata(options) {
             throw new Error();
         }
         w._initialize();
+        const stamp = new Uint8Array(w.memory.buffer, w.packageVersion() >>> 0, version.length + 1);
+        if (decodeText.decode(stamp) !== version + "\0") throw new Error();
     } catch {
-        throw new NfxError("InvalidModule", "Expected an NFX metadata WASM module", { scope: "module" });
+        throw new NfxError("InvalidModule", "Expected the matching NFX Web " + version + " WASM module", { scope: "module" });
     }
+    const cache = new WeakMap();
     return Object.freeze({
         version,
         schemaVersion: 1,
         async inspectNitf(file, options = {}) {
-            return scan(w, new Source(file, limit(options), {})).catch(diagnostic);
+            return inspect(w, file, options, cache).catch(diagnostic);
         },
         async readSensrb(file, options) {
-            return read(w, file, options).catch(diagnostic);
+            return read(w, file, options, cache).catch(diagnostic);
         },
         decodeSensrb(records, options = {}) {
             try {

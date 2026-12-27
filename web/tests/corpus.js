@@ -71,6 +71,18 @@ for (const item of list) {
                         payloads.push(new Uint8Array(data));
                     }
                     const { sensor, audit } = reader.decodeSensrb(payloads);
+                    const selected = await reader.readSensrb(source, {
+                        segment: image.index, attachment: group.attachment,
+                    });
+                    assert.deepEqual(selected.sensor, sensor);
+                    assert.equal(selected.audit.records.length, group.records.length);
+                    const base = n => group.records[n - 1].offset;
+                    assert.deepEqual(selected.audit.records.map(r => r.offset), group.records.map(r => r.offset));
+                    for (const run of audit.groups) run.offset += base(run.physicalRecord);
+                    for (const fill of audit.unknowns) fill.offset += base(fill.record);
+                    for (const ref of audit.references) ref.offset += base(ref.physicalRecord);
+                    for (const key of ["groups", "unknowns", "references"])
+                        assert.deepEqual(selected.audit[key], audit[key], key);
                     const sequences = sensor.time_stamped_data;
                     assert.equal(new Set(sequences.map(x => x.time_stamp_type)).size, sequences.length);
                     assert.equal(audit.records.length, group.records.length);

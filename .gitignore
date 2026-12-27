@@ -22,6 +22,7 @@ IMPLEMENTATION_PLAN.md
 /coverage-report/
 /artifacts/
 /output/pdf/
+/output/nfx-web/
 /web/node_modules/
 /web/dist/
 /web/tests/output/

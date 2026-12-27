@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = dirname(fileURLToPath(import.meta.url));
 const read = name => readFileSync(join(root, name), "utf8");
 const pkg = JSON.parse(read("package.json"));
+if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(pkg.version)) throw new Error("Invalid package version");
 const dist = join(root, "dist");
 mkdirSync(dist, { recursive: true });
 const binary = join(dist, "nfx.wasm");
@@ -15,6 +16,7 @@ if (!WASI_SDK_PATH) throw new Error("Set WASI_SDK_PATH to the WASI SDK installat
 const compiler = join(resolve(WASI_SDK_PATH), "bin", process.platform === "win32" ? "clang++.exe" : "clang++");
 const native = "../native/metadata/";
 const flags = [
+    '-DNFX_WEB_VERSION="' + pkg.version + '"',
     "-std=c++17", "-Oz", "-flto", "-fno-exceptions", "-fno-rtti", "-mexec-model=reactor",
     "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wl,--strip-all",
     ...["fd_write", "fd_seek", "fd_close", "random_get"].map(f => "-Wl,--wrap=__wasi_" + f),
@@ -37,17 +39,19 @@ const embedded = "(() => {\n" + library + "\n"
     + "globalThis.NfxError = NfxError;\n"
     + "globalThis.createNfxMetadata = () => createNfxMetadata({ wasmBytes: bytes });\n})();\n";
 writeFileSync(join(dist, "nfx.js"), embedded);
-const worker = read("examples/worker.js").replace('import { createNfxMetadata } from "nfx-web";',
-    () => library + "\nconst embeddedBytes = Uint8Array.from(atob('" + wasm.toString("base64")
-        + "'), c => c.charCodeAt(0));")
-    .replace('if (!ready) throw new Error("Initialize with wasmBytes first");',
-        'if (!ready) ready = createNfxMetadata({ wasmBytes: embeddedBytes });');
+const worker = read("examples/worker.js").replace('import { createNfxMetadata, NfxError } from "nfx-web";',
+    () => library)
+    .replace("const embeddedBytes = null;", "const embeddedBytes = Uint8Array.from(atob('"
+        + wasm.toString("base64") + "'), c => c.charCodeAt(0));");
+if (/^import /m.test(worker) || !worker.includes("const embeddedBytes = Uint8Array.from"))
+    throw new Error("Worker did not embed the package");
 writeFileSync(join(dist, "nfx.worker.js"), worker);
 const html = read("examples/inspect.html").replace("/* NFX_BUNDLE */", () => embedded);
 writeFileSync(join(dist, "inspect.html"), html);
-for (const file of ["index.d.ts", "CONTRACT.md", "NOTICES.txt", "README.md", "../LICENSE"]) {
+for (const file of ["index.d.ts", "CONTRACT.md", "NOTICES.txt", "../LICENSE"]) {
     copyFileSync(join(root, file), join(dist, file.split("/").pop()));
 }
+writeFileSync(join(dist, "README.md"), read("USAGE.md").replace("(../LICENSE)", "(LICENSE)"));
 mkdirSync(join(dist, "examples"), { recursive: true });
 copyFileSync(join(root, "examples/worker.js"), join(dist, "examples/worker.js"));
 const { scripts, devDependencies, ...metadata } = pkg;

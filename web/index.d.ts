@@ -37,7 +37,7 @@ export class NfxError extends Error {
     readonly field: string | null;
     readonly offset: number | null;
     readonly offsetKind: "file" | "payload" | null;
-    private constructor();
+    constructor(code: ErrorCode, message: string);
 }
 
 export interface Segment {

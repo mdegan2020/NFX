@@ -10,6 +10,18 @@ and both original and resolved uncertainty targets. See
 offsets, unknown fills and logical group numbering. Structural checks
 leave camera geometry and timeline admission to the caller.
 
+## Offline integration kit
+
+See the [consumer guide](USAGE.md) for selectors, read budgets, workers
+and the ES factory. To create the self-contained handoff, configure
+the SDK as below and run `python -B web/package_reader.py` with Python
+3.10+ and Node 22+. Set `TSC_JS` to the full path of TypeScript's
+`bin/tsc` to check a standalone consumer as well. The script builds and
+tests a local package and writes a versioned .zip and .tgz under
+`output/nfx-web/`. It contacts no registry. The archive's
+[handoff guide](HANDOFF.md) describes its layout. Extract it and run
+`node verify.mjs` to test the copy, including the synthetic fixtures.
+
 ## Build and run offline
 
 Install [WASI SDK 25.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-25)
@@ -40,6 +52,8 @@ and Playwright's matched Firefox build. With Chrome and Edge installed,
 run `node web/tests/browsers.js` or name specific browsers on the command
 line (`chrome`, `edge`, `firefox`). The harness opens the local HTML with
 networking disabled and runs the embedded worker in each browser.
+It also tests a bundled ES module worker on an in-memory page origin,
+with the worker offline and all external requests blocked.
 
 Build the independent C++17 library and tests with CMake 3.20+.
 
@@ -65,7 +79,9 @@ The last command exports the small contract kit into ignored
 files and gives either a decoded result with audit information or the
 expected error fields. The two-image file has three logical attachments.
 Its first image has a single record followed by a split attachment.
-The second image uses all fifteen modules. The kit is synthetic and is
+The second image uses all fifteen modules. A second file exercises the
+same split across an inline area and a TRE overflow DES, with a second
+attachment in the other image. The kit is synthetic and is
 rebuilt from [test source](tests/fixtures.js).
 
 ## MATLAB reference checks

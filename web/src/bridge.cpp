@@ -16,6 +16,7 @@ unsigned result(Result value) {
 
 #define API(name) extern "C" __attribute__((export_name(#name)))
 API(schema) unsigned schema() { return 1; }
+API(packageVersion) const char* packageVersion() { return NFX_WEB_VERSION; }
 API(reserve) void* reserve(unsigned bytes) { return std::malloc(bytes); }
 API(release) void release(void* p) { std::free(p); }
 API(outPtr) const char* outPtr() { return output.data(); }

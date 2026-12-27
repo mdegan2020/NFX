@@ -43,8 +43,13 @@ budget is charged before a read and includes repeated bytes. Inspection
 reads structural header ranges, TRE envelopes and at most the first
 discriminator byte of each SENSRB it indexes. Reading one sensor also
 reads its selected payloads. Neither operation reads pixels, unrelated
-DES bodies or other sensors' complete payloads. Index reuse must never
-share mutable result objects or bypass the current budget. Source
+DES bodies or other sensors' complete payloads. After inspection
+on the same reader and native Blob or File object, selection can reuse
+a private copy of record locations. A warm read charges only requested
+payload bytes. Each inspection still reads the headers. A fresh Blob,
+a copy sent through a worker message or a custom range provider may
+require indexing again. The read budget includes all such requests.
+Mutating an inventory never redirects a subsequent selection. Source
 lengths and offsets must be exact safe integers, including beyond 4 GiB.
 Physical SENSRB payloads have the NFX limit of 99,985 bytes. Unsupported
 layouts or actual address-space limits produce explicit diagnostics.
