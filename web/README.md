@@ -2,8 +2,48 @@
 
 Offline, read-only NITF 2.1 metadata for browsers and workers. The package
 has an independent version and uses schema 1. See the [contract](CONTRACT.md)
-and [worker-safe declarations](index.d.ts). NFXW0 defines the interface
-and reference cases. Runtime support lands in the following milestones.
+and [worker-safe declarations](index.d.ts). NFXW1 supports the minimal
+level-0 SENSRB example in a simple one-image NC file. Later milestones
+extend the same API to other layouts and optional modules.
+
+## Build and run offline
+
+Install [WASI SDK 25.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-25)
+and set `WASI_SDK_PATH` to its root. With Node 22 or newer, run
+`node web/build.js` from the project root. No package installation is
+needed for that build. The output under `web/dist/` is local and ignored.
+
+- Open `inspect.html` directly for the standalone demonstration.
+- Import `createNfxMetadata` from `index.js` and pass `{ wasmBytes }` from
+  the adjacent `nfx.wasm`. The declarations are in `index.d.ts`.
+- Use `nfx.worker.js` as the complete worker script. It contains the WASM.
+  Post `{ id, file }` to inspect or `{ id, file, selection: { segment: 1,
+  attachment: 1 } }` to read one sensor. Post `{ id, records }` for detached
+  decoding. Receive `{ id, value }` or `{ id, error }`. The separate
+  [worker source](examples/worker.js) accepts bytes at initialization
+  for bundlers that supply them explicitly.
+- Load the classic `nfx.js` bundle to call the global
+  `await createNfxMetadata()` without arguments.
+- Distribute the accompanying LICENSE and [runtime notices](NOTICES.txt).
+
+Use only the matching, trusted package binary. No filesystem, network or
+WASI imports are available to it. Content security policies must permit
+WebAssembly compilation and the chosen worker source.
+
+Run `node --test web/tests/*.test.js` after the build. For headless
+verification, install the development dependencies from `web/package.json`
+and Playwright's matched Firefox build. With Chrome and Edge installed,
+run `node web/tests/browsers.js` or name specific browsers on the command
+line (`chrome`, `edge`, `firefox`). The harness opens the local HTML with
+networking disabled and runs the embedded worker in each browser.
+
+Build the independent C++17 library and tests with CMake 3.20+.
+
+```sh
+cmake -S native/metadata -B artifacts/metadata -DCMAKE_BUILD_TYPE=Release
+cmake --build artifacts/metadata --config Release
+ctest --test-dir artifacts/metadata -C Release --output-on-failure
+```
 
 ## Contract checks
 
