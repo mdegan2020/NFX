@@ -112,6 +112,11 @@ classdef JPEG2000BackendTest < NfxTest
 end
 
 function verifyUnavailable(t)
+    [v, gateways] = nfx.version();
+    absent = struct('available', false, 'version', '', 'info', '');
+    t.verifyEqual(v, nfx.version());
+    t.verifyEqual(gateways.reader, absent);
+    t.verifyEqual(gateways.openjpeg, absent);
     t.verifyFalse(nfx.internal.hasOpenJPEGMex());
     t.verifyFalse(nfx.internal.hasOpenJPEGRegions());
     t.verifyEqual(nfx.internal.waveletBackend('auto'), 'matlab');

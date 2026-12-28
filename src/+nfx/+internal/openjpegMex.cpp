@@ -2,6 +2,7 @@
 // Build with buildOpenJPEGMex; OpenJPEG notices are in THIRD_PARTY_NOTICES.md.
 #include "mex.h"
 #include "openjpeg.h"
+#include "nfx/version.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -340,6 +341,10 @@ mxArray* decode(const mxArray* data, double maximum, int threads, Allocator& all
 mxArray* dispatch(int inputs, const mxArray* arguments[], Allocator& allocator) {
     require(inputs >= 1, "Supply info, encode, or decode.");
     const auto operation = text(arguments[0]);
+    if (operation == "version") {
+        require(inputs == 1, "version takes no additional inputs.");
+        return mxCreateString(nfx::detail::release);
+    }
     if (operation == "info") {
         require(inputs == 1, "info takes no additional inputs.");
         return mxCreateString(opj_version());

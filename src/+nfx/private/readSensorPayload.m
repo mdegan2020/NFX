@@ -93,8 +93,8 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
             obj.platform_uri = '';
         end
         if obj.generation_count == 0
-            obj.generation_date = '';
-            obj.generation_time = '';
+            if strcmp(obj.generation_date, '--------'), obj.generation_date = ''; end
+            if strcmp(obj.generation_time, '----------'), obj.generation_time = ''; end
         end
         geo = obj.geodetic_type;
         angle = obj.angular_unit;
@@ -564,8 +564,8 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
         'uncertainty_second_type', '', 'uncertainty_value', NaN);
     uncertainties = repmat(uncertainty, 1, count);
     for k = 1:count
-        [uncertainties(k).uncertainty_first_type, reader] = reader.text(11);
-        [uncertainties(k).uncertainty_second_type, reader] = reader.text(11);
+        [uncertainties(k).uncertainty_first_type, reader] = reader.sensorReference();
+        [uncertainties(k).uncertainty_second_type, reader] = reader.sensorReference();
         [number, reader] = readSampleNumber(reader, 10, 'E');
         first = uncertainties(k).uncertainty_first_type;
         second = uncertainties(k).uncertainty_second_type;
@@ -574,7 +574,9 @@ function [obj, reader] = readSensorPayload(data, geo, angle, later) %#codegen
             second = '';
         end
         if number == 0 && (isempty(second) || strcmp(first, second))
-            % The wire zero denotes a positive sigma below 1e-99.
+            % Either spelling of zero denotes a positive sigma below
+            % 1e-99. The writer emits positive zero for this sentinel.
+            reader = reader.sensorSpelling(sensNumber(0, 10, 'E'), 'E', number);
             number = 1e-100;
         end
         uncertainties(k).uncertainty_value = number;

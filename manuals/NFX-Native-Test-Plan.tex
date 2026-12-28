@@ -222,7 +222,8 @@ fallback = runTests(OpenJPEG='', Corpus=manifest, LargeData=true);
    \code{NativeWaveletTest} and \code{JPEG2000BackendTest}. Pass invalid
    types, thread counts, overrides and deferred values from multiple
    sources. Check unsupported layouts and missing, unloadable and
-   incompatible gateways before decoding.}
+   incompatible gateways. Use \code{VersionTest} to check the NFX
+   product versions, reader ABI and OpenJPEG release separately.}
   {Automatic reads preserve class and samples through a compatible
    backend. Missing required support returns \code{MissingDependency}.
    A selected decoder's failure remains visible without a retry.}

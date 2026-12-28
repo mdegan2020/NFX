@@ -23,6 +23,7 @@ IMPLEMENTATION_PLAN.md
 /artifacts/
 /output/pdf/
 /output/nfx-web/
+/output/qualification/
 /web/node_modules/
 /web/dist/
 /web/tests/output/

@@ -72,6 +72,7 @@ which nfx.File -all
 which nfx.ImageSegment -all
 assert(ismethod('nfx.File', 'read'))
 disp(version)
+disp(nfx.version())
 disp(computer('arch'))
 \end{matlab}
 
@@ -318,6 +319,44 @@ decoder. A corrupt codestream should still fail.\\
 \bottomrule
 \end{tabularx}
 
+\folio{Prepare an offline platform test}{Use a clean copy of the same
+source snapshot on each machine. The ZIP contains MATLAB test and
+implementation sources plus instructions.}
+\subsection{Export the committed revision}
+From the checkout root, use Git and Python 3.10 or newer.
+\begin{terminal}
+python -B tests/platform/export.py
+\end{terminal}
+Record the commit ID and ZIP digest. Transfer the archive under
+\code{output/qualification} and compare the digest before extraction.
+The exporter verifies MATLAB and native version strings and selects
+files from HEAD. Local changes, gateways, reference imagery and
+generated reports stay outside the kit.
+
+\subsection{Run in a fresh MATLAB session}
+Use MATLAB with the JVM and Image Processing Toolbox. Extract to a new
+writable directory and open it as the current folder. Remove other NFX
+installations from this session's search path. The runner restores the
+path it received. Choose one of the following calls.
+\begin{matlab}
+report = runPlatformTests();
+% Include the generated MEX probes on a licensed machine
+report = runPlatformTests(Coder=true);
+\end{matlab}
+Read \code{report.allRequestedPassed} and retain the ZIP named in
+\code{report.archive}, including on failure. Check the release, build
+identity and exclusions in \code{results.json}. The default selection
+includes large synthetic cases. A shorter \code{LargeData=false} run
+is useful for diagnosis. It omits part of the qualification suite.
+
+\subsection{Check saved objects on a second installation}
+In the producer session run \code{folder = platformCheckpoints("save")}.
+Keep the exact folder path and original files. Start a new consumer
+session using the same extracted kit. Supply that absolute path to
+\code{platformCheckpoints("check", folder)}. Retain the console output
+and the two MATLAB release identifiers. Only load MAT files you created
+and trust. The kit README describes the result contents and the
+inventory comparison.
 \folio{Build the review manuals}{Keep the authored LaTeX and build
 tools under version control. Compiled review PDFs and measurement
 reports stay local.}

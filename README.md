@@ -18,6 +18,28 @@ reader and uncompressed writer use base MATLAB. The regression suite also
 uses Image Processing Toolbox for independent MathWorks reader checks.
 NFX requires neither GDAL nor NITRO.
 
+### Version and compatibility
+
+```matlab
+v = nfx.version();               % MATLAB implementation, no binary probes
+[v, builds] = nfx.version();     % Also check the two optional gateways
+disp(builds.reader)
+disp(builds.openjpeg)
+```
+
+A suffix such as `-dev.1` identifies a development build. Each gateway
+reports `available`, its NFX `version` and `info` (reader ABI or OpenJPEG
+version). An empty version identifies an unavailable build or a compatible
+older gateway without version reporting. Rebuild mismatched binaries
+before comparing results.
+
+The [1.x compatibility policy](manuals/NFX-Requirements.tex) covers the
+documented MATLAB and C++17 source APIs. Keep the original NITF files
+for long-term storage. Saved MATLAB objects can retain source paths and
+private state. [Portable platform checks](tests/platform/README.md)
+separate MATLAB release testing from generated-code execution. The
+R2023b target and licensed Coder compilation still need confirmation.
+
 An optional [OpenJPEG prototype](prototypes/openjpeg/README.md) adds Windows-only
 lossless NPJE/EPJE JPEG 2000 single-frame segments, including motion frames.
 Choose the downloadable OpenJPEG 2.5.4 executable or build the optional

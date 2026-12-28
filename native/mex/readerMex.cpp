@@ -135,6 +135,11 @@ void dispatch(int count, const mxArray* args[], mxArray*& result) {
         require(c > 0 && c < 128, "Expected an ASCII operation.");
         op[i] = static_cast<char>(c);
     }
+    if (std::strcmp(op, "version") == 0) {
+        require(count == 1, "version takes no arguments.");
+        result = mxCreateString(nfx::version());
+        return;
+    }
     if (std::strcmp(op, "info") == 0) {
         require(count == 1, "info takes no arguments.");
         result = mxCreateString("nfx-reader/5");

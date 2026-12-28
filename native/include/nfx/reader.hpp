@@ -6,6 +6,9 @@
 
 namespace nfx {
 
+// Product version of the linked library, independent of gateway ABI and codecs.
+const char* version() noexcept;
+
 enum class ErrorCode { invalid, malformed, unsupported, limit, codec };
 
 struct Error : std::runtime_error {

@@ -4,6 +4,15 @@ From the repository root, run `runTests()` or `runTests(Coverage=true)` in MATLA
 for NFX only. Its classes and fixtures live in `tests/nfx/`; coverage measures
 `src/+nfx/` and reports go under ignored `coverage/nfx/`.
 
+For a separate MATLAB installation, build the [offline platform
+kit](platform/README.md). It exercises the source suite and can run
+the Coder probes on a licensed machine. `PublicApiTest` checks the
+1.x entry points, `VersionTest` checks product and gateway identities,
+and `SavedObjectTest` checks trusted v7 and v7.3 checkpoints.
+`SensorParityTest` covers padded loop references and generation fields.
+The [cross-runtime check](../web/README.md#matlab-reference-checks)
+uses the same payloads with MATLAB and NFX Web.
+
 The runner errors on invalid test files, failed tests, or incomplete tests.
 Base MATLAB supplies `matlab.unittest` and statement coverage; Image Processing
 Toolbox supplies `nitfread`, `nitfinfo`, and `isnitf` for NFX round trips. Tests
@@ -217,7 +226,7 @@ The round trip retains
 source and decoded arrays, plus codestreams and codec workspace; allow ample
 free RAM and temporary disk space. This synthetic ramp case verifies scale
 and exact pixels, not real-scene compression ratios or decoder certification.
-An external operational reader should also qualify representative products.
+Cross-check representative products with an independent reader.
 
 ## Memory observation
 

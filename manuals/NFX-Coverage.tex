@@ -221,7 +221,7 @@ For each change, identify the affected requirement and source range.
 Add a failing-before, passing-after case or explain why another test
 would repeat an existing assertion. Inspect newly uncovered paths and
 report any measurement exclusions. No universal percentage threshold
-can establish format correctness or operational interoperability.
+can establish format correctness or interoperability across all producers.
 
 \folio{Review targeted regressions}{Use independent bytes to verify
 conditional layouts. The measured edition counts missed lines for
@@ -240,8 +240,9 @@ the boundary before a second sensor.\\
 MITOCA&\code{MITOCALayoutTest} crosses three look states, two volume
 states and three index types. Other cases check partial coordinates,
 shared identifier width, offsets, truncation and 999 components.\\
-SENSRB&\code{SensorInteropTest} and \code{SensorSeriesReadTest} check
-early splits, numeric forms, repeated times and uncertainty indices.\\
+SENSRB&\code{SensorInteropTest}, \code{SensorSeriesReadTest} and
+\code{SensorParityTest} cover early splits, numeric forms, repeated
+times, padded uncertainty indices and generation fields.\\
 ENGRDA&\code{AdditionalTRETest} checks mixed descriptor bytes, complex
 component order, non-square matrices and raw bit patterns.\\
 BANDSB&\code{BandMetadataTest} selects bits 27, 18, 9 and 6 and checks

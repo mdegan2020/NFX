@@ -356,4 +356,42 @@ MATLAB update, source digest, image count, component shape and encoding.
 Repeat with larger image counts to check growth. Investigate unexpected
 growth with the same source and no competing memory-heavy workloads.
 Retain the logs locally alongside independently recorded file metadata.
+
+\folio{Qualify a MATLAB release}{Use the same trusted source archive
+for each installation. Record MATLAB release and update, architecture,
+NFX version, exact source revision and all exclusions.}
+\caseplan{MT-17}{Platform, public API and version}
+  {Follow the build manual to run the platform kit. Compare
+   \code{api.txt} inventories on the same MATLAB version across NFX
+   revisions. Check names, property access, static methods, output
+   positions and the option and failure behavior exercised by the suite.
+   Repeat NT-13 for each requested gateway in a separate checkout.}
+  {All selected tests pass on the named release. Both source manifests
+   match and the source-only session resolves no NFX gateway. Explain
+   and classify each changed declaration under the 1.x policy. A licensed
+   Coder run reports each generated MEX execution separately.}
+
+\caseplan{MT-18}{Trusted checkpoints and shared SENSRB records}
+  {In two fresh sessions, use \code{platformCheckpoints} to save on
+   the earlier MATLAB release and check on the later one. Hold paths
+   and original bytes fixed. Use \code{SavedObjectTest} to exercise
+   missing and modified sources. Run the comparison below from a
+   checkout with a built Web reader and Node on the path.}
+  {Reload v7 and v7.3 values as NFX objects. Verify typed access,
+   interleaved SENSRB groups, indexed and retained samples, M5 masks
+   and exact file and collection rewrites. Both readers agree on
+   public fields, duplicate posts, numeric fill locations and which
+   payloads are accepted. Replay accepted detached records byte for
+   byte in MATLAB. Keep each implementation's diagnostic codes.}
+\begin{matlab}
+% With web/tests on the MATLAB path
+runMetadataParity()
+% Add the nine M11 selections when the local suite is present
+runMetadataParity(M11=true)
+\end{matlab}
+
+\callout{Evidence limits}{A same-release save and reload exercises
+the checkpoint harness. Record cross-release results separately.
+A successful MATLAB reference probe establishes no generated-code
+execution. Record untested targets and missing prerequisites explicitly.}
 \end{document}

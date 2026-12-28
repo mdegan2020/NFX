@@ -44,7 +44,7 @@ original object does not change the captured value.\\
 
 \subsection{Roles and limits}
 The application selects paths, supplies sensor and security metadata,
-sets operational resource budgets and chooses validation policy. NFX
+sets resource budgets and chooses validation policy. NFX
 derives structural fields, checks supported combinations and serializes
 values. The decoder translates supported payloads into significant
 samples. Product-specific naming conventions, reconstruction algorithms,
@@ -453,7 +453,7 @@ when a requirement changes or a new input family is introduced.}
    applicable. Native changes shall be exercised under the supported
    memory instrumentation. Measured coverage shall identify which files
    and configurations were included. Unrun cases shall remain visible.}
-\evidence{MT-01 through MT-16, NT-01 through NT-14, both test records and
+\evidence{MT-01 through MT-18, NT-01 through NT-14, both test records and
 the coverage volume.}
 
 \subsection{Which evidence answers the question?}
@@ -473,7 +473,7 @@ MAT-21--24&Do routing, limits and failures preserve the contract?&
 Backend comparisons and limit tests\\
 NAT-01--10&Does the payload decoder respect storage and budgets?&
 CTest, sanitizer and gateway tests\\
-VER-01--02&Is the evidence adequate for the proposed deployment?&
+VER-01--04&Is the evidence adequate for the proposed deployment?&
 Selections, results and open gaps\\
 \bottomrule
 \end{tabularx}
@@ -485,6 +485,49 @@ motion profile when adjudicating a disagreement. The MATLAB guide lists
 implemented classes from the checkout. This inventory does not assert
 exhaustive coverage of the live registry. Keep independent standards and
 generated evidence local to the review environment.
+
+\folio{Compatibility policy for 1.x}{The first stable 1.0 release
+sets the compatibility baseline. Apply this policy to every change
+proposed for a subsequent 1.x release.}
+\req{VER-03}{Public interface and identity}
+  {The documented MATLAB and C++17 source APIs shall preserve existing
+   valid calls and output semantics throughout 1.x. The MATLAB package
+   and the linked native reader shall expose the same product version
+   when built from the same revision.}
+\req{VER-04}{Checkpoints and shared metadata}
+  {Assess trusted saved values with each proposed release. Compare
+   shared SENSRB fields, sample order, unknown fills and rejection
+   boundaries across MATLAB and NFX Web. Record untested combinations.}
+\evidence{MT-17, MT-18 and NT-13. Retain the source manifests, API
+inventories, platform results and diagnostic comparisons.}
+
+\subsection{What a caller can rely on}
+\begin{tabularx}{\linewidth}{@{}P{1.2in}Y@{}}
+\toprule
+\thd{Surface}&\thd{Compatibility commitment}\\
+\midrule
+MATLAB&Preserve documented package and class names, public properties,
+constructor and method calls, named options, defaults, status codes
+and existing output positions. Keep value semantics, one-based
+selection, pixel classes and the source-only read path.\\
+C++17&Preserve calls in \code{<nfx/reader.hpp>}, aggregate member order,
+buffer ownership, coordinates, output layout and error categories.
+Rebuild and relink clients for each release. A binary ABI across
+releases or toolchains is outside this commitment.\\
+Exclusions&Private and hidden implementation details, \code{nfx.internal},
+direct MEX commands, build caches, exact diagnostic wording and
+private MAT layouts can change. NFX Web versions its own package and
+schema independently.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Change decisions}
+Use a patch for compatible corrections. Document changes to accepted
+wire forms, including the reason for rejecting previously accepted
+invalid data. Use a minor release for compatible additions and announce
+deprecations with a replacement and migration example. Reserve removals,
+incompatible semantics and a higher minimum MATLAB release for a new
+major version. A development suffix identifies a prerelease build.
 \folio{Verification by requirement}{Use this matrix to find a starting
 test for each requirement. The test plans describe the input, execution
 and acceptance conditions.}
@@ -503,7 +546,7 @@ and outcomes in the test record.
 \trace{SYS-02}{MT-09, MT-11, NT-13}{NativeReaderTest, JPEG2000ReadTest}
 \trace{SYS-03}{MT-02, MT-13, NT-03}{StorageShapeTest, InteroperabilityTest}
 \trace{SYS-04}{MT-03, MT-09, NT-06}{UnknownTRETest, ReaderRobustnessTest}
-\trace{SYS-05}{MT-09, NT-01, NT-13}{CoderKitTest, NativeReaderTest}
+\trace{SYS-05}{MT-09, MT-17, NT-01, NT-13}{CoderKitTest, NativeReaderTest}
 \trace{MAT-01}{MT-01, MT-03}{CompositionTest, SegmentCountTest, CommercialInteropTest}
 \trace{MAT-02}{MT-01, MT-14}{LayoutTest, WriterTest, ReaderScaleTest}
 \trace{MAT-03}{MT-02, MT-12}{ABPPTest, DeferredWriteTest}
@@ -540,14 +583,50 @@ and outcomes in the test record.
 \trace{NAT-10}{NT-13, NT-14, MT-13}{NativeReaderTest, OpenJPEGMexTest}
 \trace{VER-01}{MT-13, MT-15, MT-16, NT-14}{InteroperabilityTest, ReaderToolsTest}
 \trace{VER-02}{MT-14, NT-13, NT-14}{ReaderScaleTest, NativeReaderTest}
+\trace{VER-03}{MT-17, NT-13}{PublicApiTest, VersionTest, reader\_tests.cpp}
+\trace{VER-04}{MT-18}{SavedObjectTest, SensorParityTest}
 \end{longtable}
 \endgroup
 
-\subsection{Checks outside the unit suite}
-SYS-01 also needs a review of application dependencies. For SYS-05,
-record the MATLAB releases actually used and the outcome of any
-licensed Coder run. VER-01 and VER-02 require the independent inputs,
-performance records, native instrumentation and execution logs in
-addition to a passing test selection. See the coverage volume for
-the difference between a line hit and a verified behavior.
+\folio{Interpret the evidence}{Report the tested configuration, input
+origin and expected outcome together. An exchange claim applies only
+to the combinations exercised.}
+
+\subsection{Interoperability selection}
+The M11 manifest separates 27 positive files from 14 expected rejections.
+Report the negative controls by failing stage and diagnostic. The counts
+below describe the positive inputs. Derived controls reuse source
+material and do not represent additional producers.
+\begin{tabularx}{\linewidth}{@{}P{1.62in}P{.45in}Y@{}}
+\toprule
+\thd{Origin}&\thd{Files}&\thd{What the cases exercise}\\
+\midrule
+Public products&12&Ten uncompressed inputs and two WorldView-2 products
+provide independent files with real image content.\\
+Generated codec cases&5&Independently assembled encodings give known
+sample values, layout and mask expectations.\\
+Simulations&3&Constructed sensor and geometry examples exercise
+relationships and metadata structure.\\
+Derived controls&7&Targeted variations exercise numeric spellings,
+field limits and continuation boundaries.\\
+\bottomrule
+\end{tabularx}
+Test the independently assembled motion collection with its own member
+list and expected frames. Preserve provenance when adding new inputs.
+The simulations establish behavior for the supplied values. Sensor
+accuracy and suitability for a specific downstream application require
+separate evidence.
+
+\subsection{Platform and change review}
+For SYS-01, inspect application dependencies. For SYS-05, record each
+MATLAB release and any licensed Coder result. R2023b is the minimum
+target. Development checks use R2026a. A missing platform or compiler
+remains unverified until the corresponding tests run.
+
+For VER-01 and VER-02 retain input hashes, execution logs, performance
+records and native instrumentation. For VER-03 and VER-04 compare the
+public surface, test archived examples and record the exact producer
+and consumer versions for every saved-object check. Keep the original
+NITF inputs. A checkpoint test applies only to the classes, versions
+and MAT formats exercised.
 \end{document}

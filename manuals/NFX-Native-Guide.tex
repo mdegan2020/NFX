@@ -108,12 +108,15 @@ a new folder with \code{main.cpp} and \code{CMakeLists.txt}. Point
 
 \subsection{Complete the source file}
 Copy the includes and \code{first_image} function from the preceding
-page into \code{main.cpp}. Append the following entry point.
+page into \code{main.cpp}. The linked library returns its product
+version as a borrowed, null-terminated string. Rebuild and relink
+after an upgrade. The 1.x contract covers source compatibility.
 \begin{cpp}
 #include <iostream>
 
 int main() {
     try {
+        std::cout << "NFX " << nfx::version() << '\n';
         const auto got = first_image();
         const std::vector<std::uint8_t> want{1, 4, 2, 5, 3, 6};
         if (got != want) return 1;

@@ -1,9 +1,12 @@
 #include "nfx/reader.hpp"
+#include "nfx/version.hpp"
 
 #include <algorithm>
 #include <limits>
 
 namespace nfx {
+
+const char* version() noexcept { return detail::release; }
 
 Error::Error(ErrorCode code_, const char* message, std::size_t offset_)
     : std::runtime_error(message), code(code_), offset(offset_) {}

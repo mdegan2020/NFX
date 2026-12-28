@@ -1,13 +1,15 @@
-// Compare public fields from the two frozen MATLAB readers, never regenerating
-// expectations from either implementation.
+// Compare current MATLAB and Web behavior alongside the two frozen readers.
+// Keep the hand-authored wire examples and their expectations independent.
 import assert from "node:assert/strict";
 import { openAsBlob, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createNfxMetadata } from "../dist/index.js";
 import { ascii, cases, multiple, overflowFile } from "./fixtures.js";
+import { parity } from "./parity.js";
 import { scanner } from "./scale.js";
 
 const baselines = {
+    current: { orphan: "MissingContext", mismatch: "NoncanonicalPayload" },
     "20be5fad": {
         split: "InvalidContinuation", spelling: "InvalidField",
         orphan: "MissingContext", mismatch: "InvalidContinuation",
@@ -15,7 +17,7 @@ const baselines = {
     "c1ce962": { orphan: "MissingContext", mismatch: "NoncanonicalPayload" },
 };
 const [revision, path, folder] = process.argv.slice(2);
-assert.ok(Object.hasOwn(baselines, revision), "Expected 20be5fad or c1ce962 and a reference JSON file");
+assert.ok(Object.hasOwn(baselines, revision), "Expected current, 20be5fad or c1ce962 and a reference JSON file");
 const codes = baselines[revision];
 const actual = JSON.parse(readFileSync(path, "utf8"));
 const reader = await createNfxMetadata({ wasmBytes: readFileSync(new URL("../dist/nfx.wasm", import.meta.url)) });
@@ -42,6 +44,23 @@ function normalize(s) {
     for (const group of s.additional_parameter_data) group.parameter_value = array(group.parameter_value);
     return s;
 }
+// Mirror only MATLAB's numeric fill encoding. JSON.stringify also loses
+// the sign of a zero, which is observable on correlation values.
+function encodeUnknowns(value) {
+    if (Number.isNaN(value)) return null;
+    if (Array.isArray(value)) return value.map(encodeUnknowns);
+    if (value && typeof value === "object") {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, encodeUnknowns(v)]));
+    }
+    return value;
+}
+
+function compareSensor(name, ref, { sensor, audit }) {
+    const numeric = audit.unknowns.filter(x => x.kind === "numeric").map(x => x.path);
+    assert.deepEqual(ref.unknowns.sort(), [...new Set(numeric)].sort(), name);
+    assert.deepEqual(normalize(ref.sensor), encodeUnknowns(sensor), name);
+}
+
 for (const { name, payloads, expected, error } of cases) {
     if (error) assert.throws(() => reader.decodeSensrb(payloads.map(ascii)), error);
     else assert.deepEqual(reader.decodeSensrb(payloads.map(ascii)), expected);
@@ -49,13 +68,29 @@ for (const { name, payloads, expected, error } of cases) {
     assert.equal(actual[name].code, status, name);
     assert.equal(actual[name].ok, status === "OK");
     if (status !== "OK") continue;
-    const numeric = expected.audit.unknowns.filter(x => x.kind === "numeric").map(x => x.path);
-    assert.deepEqual(actual[name].unknowns.sort(), [...new Set(numeric)].sort());
-    assert.deepEqual(normalize(actual[name].sensor), JSON.parse(JSON.stringify(expected.sensor)), name);
+    if (revision === "current") assert.equal(actual[name].replayed, true, name);
+    compareSensor(name, actual[name], expected);
     console.log(revision, name, "matched all sensor fields and numeric fill locations");
 }
+if (revision === "current") {
+    for (const { name, payloads, error } of parity) {
+        const ref = actual[name];
+        const decode = () => reader.decodeSensrb(payloads.map(ascii));
+        if (error) {
+            assert.throws(decode, { code: error }, name);
+            assert.equal(ref.ok, false, name);
+            assert.equal(ref.code, "InvalidMetadata", name);
+            continue;
+        }
+        assert.equal(ref.ok, true, name);
+        assert.equal(ref.code, "OK", name);
+        assert.equal(ref.replayed, true, name);
+        compareSensor(name, ref, decode());
+    }
+    console.log(revision, parity.length, "additional cases matched fields, fills, replay and rejects");
+}
 for (const [key, data] of [["multiple", multiple], ["overflow", overflowFile], ["scanner", scanner().file]]) {
-    const accepted = revision === "c1ce962";
+    const accepted = revision !== "20be5fad";
     const ref = actual[key];
     assert.equal(ref.code, accepted ? "OK" : "MalformedFile");
     assert.equal(ref.ok, accepted);
@@ -69,9 +104,7 @@ for (const [key, data] of [["multiple", multiple], ["overflow", overflowFile], [
             const selection = ref["s" + segment + "_a" + attachment];
             const { sensor, audit } = await reader.readSensrb(file, { segment, attachment });
             assert.equal(audit.records.length, selection.records);
-            assert.deepEqual(normalize(selection.sensor), JSON.parse(JSON.stringify(sensor)));
-            const fills = audit.unknowns.filter(f => f.kind === "numeric").map(f => f.path);
-            assert.deepEqual(selection.unknowns.sort(), [...new Set(fills)].sort());
+            compareSensor([key, segment, attachment].join("/"), selection, { sensor, audit });
         }
     }
 }
@@ -96,10 +129,8 @@ if (folder) {
             console.log(revision, name, "known baseline difference", ref.code);
             continue;
         }
-        const numeric = audit.unknowns.filter(x => x.kind === "numeric").map(x => x.path);
         assert.equal(audit.records.length, ref.records);
-        assert.deepEqual(ref.unknowns.sort(), [...new Set(numeric)].sort(), name);
-        assert.deepEqual(normalize(ref.sensor), JSON.parse(JSON.stringify(sensor)), name);
+        compareSensor(name, ref, { sensor, audit });
         for (const group of sensor.time_stamped_data) posts += group.time_stamp_time.length;
         accepted++;
     }

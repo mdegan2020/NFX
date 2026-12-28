@@ -1,13 +1,41 @@
 #include "nfx/reader.hpp"
+#include "nfx/version.hpp"
 
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace {
 using namespace nfx;
+
+// Bind the documented C++17 calls by signature. This permits overloads
+// while checking that existing function pointers still compile.
+using Count = std::size_t;
+using Version = const char* (*)() noexcept;
+using PlanNC = Shape (*)(Bytes, const Layout&, Count);
+using DecodeNC = void (*)(Bytes, const Layout&, Count, Output);
+using PlanJPEG = Shape (*)(Bytes, const Layout&, JPEGIndex, Count, Region);
+using DecodeJPEG = void (*)(Bytes, const Layout&, JPEGIndex, Count, Output, Count, Region);
+using PlanWavelet = Shape (*)(Bytes, Count, Region);
+using DecodeWavelets = void (*)(const WaveletJob*, Count, Count, Count);
+
+template<class Signature, Signature> constexpr bool exposes = true;
+static_assert(exposes<Version, &nfx::version>);
+static_assert(exposes<PlanNC, &plan_nc>);
+static_assert(exposes<DecodeNC, &decode_nc>);
+static_assert(exposes<PlanJPEG, &plan_jpeg>);
+static_assert(exposes<DecodeJPEG, &decode_jpeg>);
+static_assert(exposes<PlanWavelet, &plan_wavelet>);
+static_assert(exposes<DecodeWavelets, &decode_wavelets>);
+static_assert(std::is_aggregate_v<Bytes> && std::is_aggregate_v<Output> &&
+              std::is_aggregate_v<Layout> && std::is_aggregate_v<Region> &&
+              std::is_aggregate_v<Shape> && std::is_aggregate_v<JPEGBlock> &&
+              std::is_aggregate_v<JPEGIndex> && std::is_aggregate_v<WaveletJob>);
+
 void expect(bool condition) {
     if (!condition) throw std::runtime_error("Native reader test assertion failed.");
 }
@@ -100,6 +128,7 @@ void layout(std::size_t bands, std::size_t frames, char mode) {
 
 int main() {
     try {
+        expect(std::string_view(nfx::version()) == nfx::detail::release);
         bounds();
         layout<std::uint8_t>(1, 1, 'B');
         layout<std::uint16_t>(3, 1, 'B');

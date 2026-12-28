@@ -237,7 +237,7 @@ and sample numbers. The missing second side has a text fill instead.
 A first-record uncertainty cannot target a post in a later record.
 Section Z.4.8.2 allows leading zeros on loop counters. The web reader
 retains \code{11c01.1} in the audit and resolves it to \code{11c1.1}.
-The M11 MATLAB reader rejects that spelling during byte replay.
+M11 rejected that spelling. Current MATLAB preserves the original bytes.
 
 An omitted or identical second target denotes a standard deviation.
 Appendix Z, section Z.5.14.1, assigns a special meaning to an encoded
@@ -498,11 +498,12 @@ node web/tests/endurance.js 500
 The native and WASM builds share the parser. Their comparison tests
 toolchain and binding differences. Independent expected values come
 from authored bytes, externally produced files and frozen MATLAB
-readers. Run \code{node web/tests/export.js} and follow the capture
-steps in \code{web/README.md}. Compare both \code{20be5fad} and
-\code{c1ce962}. The earlier reference rejects some early boundaries
-and numeric spellings accepted by M11. Never replace its expected
-failures with the later behavior.
+readers. Follow \code{web/README.md} to compare \code{20be5fad}
+and \code{c1ce962}. Retain historical rejections. With \code{web/tests}
+on MATLAB's path, run \code{runMetadataParity()} for the current readers.
+It checks padded references, generation fields, fills, sample order,
+accepted bytes and malformed examples. Use \code{M11=true} to add the
+local file selections.
 
 \subsection{Coverage and endurance}
 Build \code{web/dist} first. In PowerShell, run

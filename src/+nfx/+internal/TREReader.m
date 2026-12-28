@@ -219,6 +219,29 @@ classdef (Hidden) TREReader
             end
         end
 
+        function [word, obj] = sensorReference(obj) %#codegen
+            %sensorReference - Normalize only padded Appendix Z loop counters
+            % Z.4.8.2 allows leading zeros. Resolve both tokens before
+            % testing for a repeated target. Keep the input TRE untouched.
+            [word, obj] = obj.text(11);
+            if ~obj.ok || numel(word) < 6, return; end
+            tail = word(4:end);
+            dot = find(tail == '.');
+            if numel(dot) ~= 1 || dot == 1 || dot == numel(tail) || ...
+                    any((tail < '0' | tail > '9') & tail ~= '.')
+                return
+            end
+            outer = tail(1:dot-1);
+            inner = tail(dot+1:end);
+            if outer(1) ~= '0' && inner(1) ~= '0', return; end
+            a = find(outer ~= '0', 1);
+            b = find(inner ~= '0', 1);
+            if isempty(a) || isempty(b), return; end
+            word = [word(1:3) outer(a:end) '.' inner(b:end)];
+            obj.data(obj.position-11:obj.position-1) = ...
+                uint8([word repmat(' ', 1, 11-numel(word))]);
+        end
+
         function obj = sensorSpelling(obj, encoded, format, number) %#codegen
             %sensorSpelling - Check alternative Appendix Z numeric padding
             % Z.2.2.4 and Z.4.3 allow leading zeros and a variable decimal

@@ -88,7 +88,23 @@ and the [scanner generator](tests/scale.js).
 
 ## MATLAB reference checks
 
-Build the package and run the export above first. Use a clean MATLAB session per revision with
+Build the package first. In a fresh MATLAB session with `web/tests` on
+the path, run the current comparison from the checkout root.
+
+```matlab
+runMetadataParity()
+% Include nine additional local file selections when M11 is installed.
+runMetadataParity(M11=true)
+```
+
+Node must be on PATH. The runner exports the common cases and the extra
+[parity probes](tests/parity.js) to ignored storage. It compares the
+current readers on all public fields, numeric fill locations and
+rejections. Accepted detached records must replay byte for byte in MATLAB.
+The extra cases exercise malformed counters and dates, the level-8
+scanner exception, cross-record references and independent fills.
+
+For historical checks, run the export above first. Use a clean MATLAB session per revision with
 only that checkout's `src` and the current `web/tests` on the path. With
 the current repository as the working directory, capture one result per
 revision under the ignored test directory. Check `which nfx.SENSRB` first.
@@ -113,12 +129,12 @@ and checks all 90 public properties, singleton arrays and numeric fill
 paths for every successful detached case and file selection. M11 reads
 all nine logical attachments across the three synthetic files.
 
-Two permitted encodings outside those fixtures differ from the M11
-MATLAB byte replay check. Appendix Z §Z.4.8.2 allows zero-padded loop
-indices. The web reader preserves `11c01.1` in the audit and resolves
-it to `11c1.1`. Section Z.5.1.5 allows a populated generation date and
-time at generation zero. The web reader retains these values for audit.
-Ignore them when interpreting the sensor.
+M11's MATLAB byte replay check rejected two permitted encodings. Both
+current readers accept them. Appendix Z §Z.4.8.2 allows zero-padded loop
+indices. The web reader preserves `11c01.1` in the audit and both readers
+resolve it to `11c1.1`. Section Z.5.1.5 permits populated generation
+fields at generation zero. Both readers retain each value or fill.
+Ignore these fields when interpreting an unadjusted sensor.
 
 ## External inventory checks
 

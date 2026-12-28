@@ -12,6 +12,8 @@ classdef (Sealed) SENSRB < nfx.TRE
     %   additionalParameter construct the repeating data groups. Counts
     %   derive from the arrays. TIME_STAMP_TIME is always relative to
     %   START_TIME. Sample order and duplicate times are preserved.
+    %   At GENERATION_COUNT=0, dates and times may be filled or supplied
+    %   independently. Ignore these two fields when interpreting the data.
     %
     %   physicalRecords returns one or more complete payload snapshots.
     %   Module 12 automatically continues in further SENSRB instances.
@@ -346,7 +348,7 @@ classdef (Sealed) SENSRB < nfx.TRE
             %   reference and position fields and carry excess time series.
             [value,report] = encodeSensor(obj, obj.seriesLayout, obj.recordCounts);
             requireValid(report);
-            % Preserve alternate number spellings only for unchanged bytes.
+            % Restore alternate number and index forms only for unchanged bytes.
             for k = 1:numel(obj.numericForms)
                 form = obj.numericForms(k);
                 if form.index <= numel(value) && ...
@@ -853,17 +855,23 @@ function [value,report] = generalFields(obj,report) %#codegen
         reversed = ~contains(first,'-') && strcmp(first,last) && obj.end_time < obj.start_time;
         report = sensorIssue(report,earlier || reversed,'TimeOrder','end_date/end_time','The collection must end at or after its start.');
     end
-    date = repmat(uint8('-'),1,8); time = repmat(uint8('-'),1,10);
-    if obj.generation_count > 0
-        word = char(obj.generation_time);
-        valid = sensorDate(char(obj.generation_date)) && ~contains(char(obj.generation_date),'-') && ...
-            numel(word) == 10 && word(7) == '.' && all(word([1:6 8:10]) >= '0' & word([1:6 8:10]) <= '9');
-        if valid
-            valid = str2double(word(1:2)) <= 23 && str2double(word(3:4)) <= 59 && str2double(word(5:6)) <= 59;
-        end
-        report = sensorIssue(report,~valid,'GenerationTime','generation_date/generation_time','Adjusted metadata requires a valid UTC generation date and HHMMSS.sss time.');
-        date = textField(obj.generation_date,8); time = textField(obj.generation_time,10);
-    end
+    % Appendix Z.5.1.5 allows either generation field to be unspecified
+    % at count zero. Keep populated values for a lossless rewrite.
+    day = char(obj.generation_date);
+    word = char(obj.generation_time);
+    unadjusted = obj.generation_count == 0;
+    validDay = (unadjusted && (isempty(day) || strcmp(day, '--------'))) || ...
+        (sensorDate(day) && ~contains(day, '-'));
+    validClock = (unadjusted && (isempty(word) || strcmp(word, '----------'))) || ...
+        (numel(word) == 10 && word(7) == '.' && ...
+         all(word([1:6 8:10]) >= '0' & word([1:6 8:10]) <= '9') && ...
+         str2double(word(1:2)) <= 23 && str2double(word(3:4)) <= 59 && ...
+         str2double(word(5:6)) <= 59);
+    report = sensorIssue(report, ~validDay || ~validClock, 'GenerationTime', ...
+        'generation_date/generation_time', ...
+        'Use YYYYMMDD and HHMMSS.sss UTC. Both are required after adjustment.');
+    date = unknownText(day, 8);
+    time = unknownText(word, 10);
     value = [textField(obj.sensor,25) unknownText(obj.sensor_uri,32) textField(obj.platform,25) ...
         unknownText(obj.platform_uri,32) textField(obj.operation_domain,10) ...
         sensNumber(obj.content_level,1,'I') textField(obj.geodetic_system,5) ...
@@ -1278,10 +1286,30 @@ function [canonical,valid,deferred] = uncertaintyIndex(word,obj,map,indexed,pres
             if outer > numel(obj.additional_parameter_data), return; end
             group = obj.additional_parameter_data(outer);
             if inner > size(group.parameter_value,1), return; end
-            number = str2double(group.parameter_value(inner,:));
-            valid = isreal(number) && isfinite(number);
+            valid = numericParameter(group.parameter_value(inner,:));
     end
     if valid, canonical = sprintf('%s%.0f.%.0f',base,outer,inner); end
+end
+
+function valid = numericParameter(row) %#codegen
+    %numericParameter - Only decimal values can serve as module 15 targets
+    % Arbitrary text is legal in an unreferenced row. STR2DOUBLE alone
+    % accepts additional forms, including comma separators and hex literals.
+    word = strtrim(row);
+    valid = false;
+    if isempty(word) || any(~((word >= '0' & word <= '9') | word == '.' | ...
+            word == '+' | word == '-' | word == 'e' | word == 'E'))
+        return
+    end
+    number = str2double(word);
+    if ~isreal(number) || ~isfinite(number), return; end
+    if number == 0
+        % A nonzero mantissa must not underflow to zero.
+        marker = find(word == 'e' | word == 'E', 1);
+        if ~isempty(marker), word = word(1:marker-1); end
+        if any(word >= '1' & word <= '9'), return; end
+    end
+    valid = true;
 end
 
 function valid = isnumericSeries(type,samples,j,obj) %#codegen

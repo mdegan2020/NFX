@@ -12,6 +12,14 @@ It returns column-major image data. The gateway
 owns MATLAB arrays. Header and TRE interpretation, validation and creation
 of NFX objects stay in MATLAB.
 
+Include `<nfx/reader.hpp>` and call `nfx::version()` to identify the linked
+reader. It returns a borrowed, null-terminated string valid for the
+lifetime of the library. The [1.x policy](../manuals/NFX-Requirements.tex)
+covers documented C++17 source calls. Rebuild and relink when upgrading.
+In MATLAB, `[v, builds] = nfx.version()` reports the package identity
+and the versions of available gateways. The reader ABI and the codec
+release remain separate from this product version.
+
 With Visual Studio Code Coverage Tools installed, add `-Coverage` to the
 standalone PowerShell build for a separate instrumented configuration.
 The merged report is `coverage/native/cobertura.xml`. Count unique lines

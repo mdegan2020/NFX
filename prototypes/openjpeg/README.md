@@ -233,7 +233,7 @@ This case showed about 2.4x faster encoding with one MEX thread, 6.1–6.2x
 with four threads, and 1.3–1.4x faster decoding with four threads. Single-thread
 MEX decoding was slower (0.406/0.402 s), motivating the four-thread decoder
 default. These synthetic timings depend on image content, size, thread count,
-and machine; benchmark operational imagery before choosing a configuration.
+and machine. Benchmark representative imagery before choosing a configuration.
 The MEX used zero temporary-file bytes, versus about 4.34 MB for CLI encoding.
 
 Source archive SHA-256:
@@ -258,7 +258,7 @@ temporary files and showed a 10.68 MiB pre/post MATLAB memory increase. Other
 cases showed 0–7.63 MiB increases, affected by allocation reuse. These memory
 observations exclude the encoder process and transient peaks. Lossless encoding
 can expand noise. Ramps compress unusually well; these numbers do not predict
-performance or ratios for operational imagery. Total time includes raw staging,
+performance or ratios for other datasets. Total time includes raw staging,
 version checking, encoding, normalization, inspection and temporary cleanup.
 
 ## References

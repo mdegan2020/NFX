@@ -9,6 +9,8 @@ function exportMatlabReference(dataFolder, destination, corpusFolder)
     end
     names = ["minimal", "complete", "split", "remapped", "unknown", ...
         "spelling", "zero", "orphan", "mismatch"];
+    extra = jsondecode(fileread(fullfile(dataFolder, 'parity.json')));
+    names = [names reshape(string(extra), 1, [])];
     result = struct();
     for name = names
         meta = jsondecode(fileread(fullfile(dataFolder, name + ".json")));
@@ -21,6 +23,7 @@ function exportMatlabReference(dataFolder, destination, corpusFolder)
         item = struct('ok', ok, 'code', status.code);
         if ok
             [item.sensor, item.unknowns] = publicFields(sensor, numel(records));
+            item.replayed = isequal(sensor.physicalRecords(), records);
         end
         result.(name) = item;
     end

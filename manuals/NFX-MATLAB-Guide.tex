@@ -49,6 +49,50 @@ read returns a default file. Accessing \code{.data} on a failed deferred
 read raises \code{nfx:ReadPixels}. Use the explicit methods when failure
 must be handled without an exception.}
 
+\folio{Identify a build and reopen saved work}{Keep the NITF files
+as the durable exchange copy. Use MAT files as local checkpoints for an
+identified version of NFX and MATLAB.}
+\subsection{Identify the code in use}
+\begin{matlab}
+which nfx.File -all
+v = nfx.version();
+[v, builds] = nfx.version();
+disp(builds.reader)
+disp(builds.openjpeg)
+\end{matlab}
+The single-output query returns the product version as a character row
+without loading optional binaries. A suffix such as \code{-dev.1}
+identifies a development build. MATLAB's own \code{version} remains
+available. The second output probes both gateways in MATLAB.
+\begin{tabularx}{\linewidth}{@{}P{1.1in}Y@{}}
+\toprule
+\thd{Field}&\thd{Meaning for each gateway}\\
+\midrule
+\code{available}&The installed binary passes its compatibility probe.
+Individual operations can require more capabilities.\\
+\code{version}&The product version built into the gateway. Empty if
+unavailable or if the compatible binary predates this query.\\
+\code{info}&Reader gateway ABI identifier or linked OpenJPEG version.
+Neither value identifies an NFX release.\\
+\bottomrule
+\end{tabularx}
+Rebuild mismatched gateways from the selected revision. Use
+\code{Backend="matlab"} to request the source decoder explicitly.
+
+\subsection{Reopen a trusted checkpoint}
+\begin{matlab}
+release = version('-release');
+save('checkpoint.mat', 'file', 'release', 'v', '-v7.3')
+state = load('checkpoint.mat');
+[loaded, ok, status] = state.file.readAll();
+\end{matlab}
+Keep deferred files and collection members unchanged at their original
+paths. A changed source can return \code{SourceChanged}. A missing one
+can return \code{IOError}. An index holds no pixel copy. After an
+upgrade, exercise a trusted checkpoint before relying on it. If a class
+or source no longer loads, reopen the original NITF with the new reader.
+The 1.x source API policy gives no guarantee of MAT layout compatibility
+across releases.
 \folio{Create a file and verify the result}{The following example uses
 synthetic data. Run it from a directory where you can create a new file.
 Keep the variables for the subsequent editing examples.}
@@ -425,11 +469,12 @@ retains those boundaries and supported numeric spellings. Changing
 types or sample counts causes fresh packing.
 
 Use \code{physicalRecords()} when a single payload cannot contain the
-sensor. The single-record \code{payload}, \code{cel} and \code{bytes}
-operations require one instance. Non-time-series content must fit in
-the first. Certain cross-instance uncertainty references or conflicting
-reference positions are rejected. Wrapping a split sensor does not
-increase the allowable wrapper size.
+sensor. Single-record \code{payload}, \code{cel} and \code{bytes}
+require one instance. Non-time-series content and uncertainty targets
+must fit in the first. Padded indices such as \code{11c01.1} resolve to
+\code{11c1.1} (Appendix Z.4.8.2). At generation zero, date and time
+can each be filled or supplied. NFX retains supplied values for replay.
+Ignore them in sensor interpretation (Z.5.1.5).
 
 \subsection{Numeric limits}
 Validate the attitude before attaching the sensor. NFX checks the
