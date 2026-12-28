@@ -247,6 +247,42 @@ class InstallerTest(unittest.TestCase):
             self.check(self.parts)
 
 
+class WorkspaceTest(unittest.TestCase):
+    @staticmethod
+    def sharing_violation():
+        error = PermissionError("Directory is in use")
+        error.winerror = 32
+        return error
+
+    def test_retries_temporary_windows_lock(self):
+        effects = [self.sharing_violation(), None]
+        with (patch.object(build.shutil, "rmtree", side_effect=effects) as remove,
+              patch.object(build.time, "sleep") as wait):
+            folder = Path("test-workspace")
+            build.remove_workspace(folder)
+            self.assertEqual([call.args for call in remove.call_args_list], [(folder,), (folder,)])
+            wait.assert_called_once()
+
+    def test_persistent_lock_is_reported(self):
+        error = self.sharing_violation()
+        with (patch.object(build.shutil, "rmtree", side_effect=error) as remove,
+              patch.object(build.time, "sleep") as wait):
+            with self.assertRaises(PermissionError) as result:
+                build.remove_workspace(Path("test-workspace"))
+            self.assertIs(result.exception, error)
+            self.assertEqual(remove.call_count, 21)
+            self.assertEqual(wait.call_count, 20)
+
+    def test_other_cleanup_errors_are_immediate(self):
+        error = PermissionError("Access denied")
+        with (patch.object(build.shutil, "rmtree", side_effect=error) as remove,
+              patch.object(build.time, "sleep") as wait):
+            with self.assertRaisesRegex(PermissionError, "Access denied"):
+                build.remove_workspace(Path("test-workspace"))
+            remove.assert_called_once()
+            wait.assert_not_called()
+
+
 class QualificationTest(unittest.TestCase):
     def setUp(self):
         self.binaries = {v: k.encode() for k, v in build.GATEWAYS.items()}

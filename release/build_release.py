@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
@@ -392,6 +393,20 @@ def retained_copy(folder, destination, receipt, measured, data):
     return target
 
 
+def remove_workspace(folder):
+    # On Windows a just-exited MATLAB session can leave its working
+    # directory locked briefly. Retry sharing violations only.
+    retries = 20
+    for attempt in range(retries + 1):
+        try:
+            shutil.rmtree(folder)
+            return
+        except OSError as err:
+            if getattr(err, "winerror", None) != 32 or attempt == retries:
+                raise
+            time.sleep(0.25)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matlab", default="matlab", help="MATLAB R2026a executable")
@@ -446,7 +461,7 @@ def main():
         raise ValueError("The revision or measurements changed during verification")
     verify(destination, *data)
     check_receipt(receipt, info, destination, measured)
-    shutil.rmtree(folder)
+    remove_workspace(folder)
     print(f"Verified {revision} at {destination}")
     print((destination / "SHA256SUMS").read_text("ascii"), end="")
 
