@@ -2,6 +2,8 @@
 
 A MATLAB toolbox for constructing, reading, and writing NITF files through a compact object-oriented API in the `nfx` namespace.
 
+**[Download NFX 1.0.0](https://github.com/mdegan2020/NFX/releases/tag/v1.0.0)** · [Install](#installation) · [MATLAB guide](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-MATLAB-Guide.pdf) · [Release notes](RELEASE_NOTES.md)
+
 NFX writes NITF 2.1 files with multiple uncompressed blocked images, standard text segments, and data extension segments (DESs). Images support dense real `uint8` and `uint16` pixels, explicit unclassified metadata, and MONO, RGB, or MULTI representation. Blocks default to 1024 × 1024; partial edge blocks are zero padded. Concrete spectral, airborne, motion timing, and wrapper TREs complement RPC00B and FREESA. Oversized metadata areas use derived `TRE_OVERFLOW` DESs.
 
 [Additional TRE support](TRE_SUPPORT.md) covers GEOPSB, BNDPLC, XMLDCA,
@@ -18,20 +20,22 @@ reader and uncompressed writer use base MATLAB. The regression suite also
 uses Image Processing Toolbox for independent MathWorks reader checks.
 NFX requires neither GDAL nor NITRO.
 
-## Release candidate
+## Installation
 
-**[NFX 1.0.0-rc.1](RELEASE_NOTES.md)** is under review. See the
-[changelog](CHANGELOG.md) and [release build procedure](release/README.md).
-Open the toolbox in MATLAB or add only the source distribution's `src`
-folder using Home, Set Path, Add Folder. Choose one library installation.
+Choose one library package. Both include the examples and seven manuals.
+
+- **[MATLAB toolbox](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-1.0.0.mltbx)** — Open the file in MATLAB and choose Install.
+- **[Source ZIP](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-1.0.0-source.zip)** — Extract the archive. In MATLAB, use Home, Set Path, Add Folder to add only `src`. This package includes the C++17 sources and native build tools.
+
 Open [Getting Started](examples/nfxGettingStarted.m) in the Editor and
 click Run to write an image, read a region and check the original samples.
+See the [installation guide](release/INSTALL.md) for updates and removal.
 
-For optional acceleration, add the matching Windows ZIP's separate
-`src` directory alongside the library. Removing this path and restarting
-MATLAB restores source-only use. The library, examples and PDF manuals
-are available without the accelerators. Generated archives and review
-manuals stay local while the candidate is under review.
+For faster reads and in-memory JPEG2000 encoding on Windows x64, extract
+the optional [accelerators](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-1.0.0-win64.zip)
+separately. Add their `src` folder alongside the library. Removing this
+path and restarting MATLAB restores source-only use. See the
+[Windows instructions](release/ACCELERATORS.md) and [SHA-256 checksums](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/SHA256SUMS).
 
 ### Version and compatibility
 
@@ -42,7 +46,7 @@ disp(builds.reader)
 disp(builds.openjpeg)
 ```
 
-A suffix such as `-rc.1` identifies a release candidate. Each gateway
+For this release, expect `v` to be `'1.0.0'`. Each gateway
 reports `available`, its NFX `version` and `info` (reader ABI or OpenJPEG
 version). An empty version identifies an unavailable build or a compatible
 older gateway without version reporting. Rebuild mismatched binaries
@@ -81,21 +85,23 @@ synthetic files. The MATLAB toolbox has no web runtime dependency.
 
 ## Technical manuals
 
-Run `python manuals/build.py` from the checkout root with Python 3.10+
-and pdfLaTeX on PATH. It builds eight local PDFs in `output/pdf/`.
-The authored LaTeX and build tools are versioned. Review PDFs, test
-reports and reference data stay local.
+All eight PDFs are available on the
+[release page](https://github.com/mdegan2020/NFX/releases/tag/v1.0.0).
+To rebuild them from LaTeX, run `python manuals/build.py` at the checkout
+root with Python 3.10+ and pdfLaTeX on PATH. The local copies appear in
+`output/pdf/`. See the [changelog](CHANGELOG.md) and
+[release build procedure](release/README.md).
 
-| Task | Source |
-| --- | --- |
-| Check supported behavior and acceptance criteria | [Software requirements](manuals/NFX-Requirements.tex) |
-| Work with files, images, metadata and collections | [MATLAB API user guide](manuals/NFX-MATLAB-Guide.tex) |
-| Decode image payloads with the standalone C++17 reader | [Native API user guide](manuals/NFX-Native-Guide.tex) |
-| Install MATLAB sources, build optional codecs and compile the manuals | [Build and installation](manuals/NFX-Build.tex) |
-| Verify the MATLAB API and fallback | [MATLAB test plan](manuals/NFX-MATLAB-Test-Plan.tex) |
-| Verify the C++ reader and gateway | [Native test plan](manuals/NFX-Native-Test-Plan.tex) |
-| Reproduce and interpret the measurements | [Unit test coverage](manuals/NFX-Coverage.tex) |
-| Integrate and qualify the offline metadata reader | [NFX Web](manuals/NFX-Web.tex) |
+| Task | LaTeX source | Release PDF |
+| --- | --- | --- |
+| Check supported behavior and acceptance criteria | [Software requirements](manuals/NFX-Requirements.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Requirements.pdf) |
+| Work with files, images, metadata and collections | [MATLAB API user guide](manuals/NFX-MATLAB-Guide.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-MATLAB-Guide.pdf) |
+| Decode image payloads with the standalone C++17 reader | [Native API user guide](manuals/NFX-Native-Guide.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Native-Guide.pdf) |
+| Install MATLAB sources, build optional codecs and compile the manuals | [Build and installation](manuals/NFX-Build.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Build.pdf) |
+| Verify the MATLAB API and fallback | [MATLAB test plan](manuals/NFX-MATLAB-Test-Plan.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-MATLAB-Test-Plan.pdf) |
+| Verify the C++ reader and gateway | [Native test plan](manuals/NFX-Native-Test-Plan.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Native-Test-Plan.pdf) |
+| Reproduce and interpret the measurements | [Unit test coverage](manuals/NFX-Coverage.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Coverage.pdf) |
+| Integrate and qualify the offline metadata reader | [NFX Web](manuals/NFX-Web.tex) | [PDF](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Web.pdf) |
 
 The standard build needs no test reports. To include measured results,
 follow the coverage volume and run `python manuals/build.py --coverage`
@@ -420,7 +426,7 @@ Run `addpath('src','examples'); file = glasExample();` for a complete synthetic 
 The implementation follows the current May 2025 Volume 2 Appendix M definitions. It supports supplied scanner and framing metadata, partial Level 0 metadata, shared supporting DESs, spatial segmentation and `ICHIPB` mappings. It checks actual forward UUID references, current display levels, sensor types, band identities, frame counts and applicable warping/rolling-shutter relationships. Optional reverse element UUIDs can remain external or refer to removed images after chipping. Complete image-plane UUIDs and DES UUIDs are caller-supplied; no identifiers, sensor science or coordinate conversions are invented.
 
 - `CSATTB` and `CSEPHB` support definition versions 1/2 and ECF/ECI. Version-two ECI includes an `EarthOrientation` value. Attitude uses normalized JPL quaternions with **Q4 scalar**; ephemeris uses supplied XYZ rows and optional velocity/acceleration. Dates and reference times retain exact text. Sample intervals are double seconds. Julian transformation epochs retain eleven fractional digits as text.
-- `CSSFAB` writes version two. Scanner field-alignment pairs, framer corner grids, fiducial transforms, interior orientation and optional telescope optics use their named value descriptors. Counts derive from homogeneous arrays. `SensorBand.isubcat` is in micrometers; `ImageHeader.isubcat` is a double row in **nanometers**, with NaN for blank. `ImageHeader.irepband` accepts a cell row of supported display labels or empty for defaults. Supplied band indices are primary; uniquely matching supplemental identities also support reordered bands. Unresolvable or ambiguous mappings fail validation. Arbitrary text subcategories and LUT bands are outside this candidate.
+- `CSSFAB` writes version two. Scanner field-alignment pairs, framer corner grids, fiducial transforms, interior orientation and optional telescope optics use their named value descriptors. Counts derive from homogeneous arrays. `SensorBand.isubcat` is in micrometers; `ImageHeader.isubcat` is a double row in **nanometers**, with NaN for blank. `ImageHeader.irepband` accepts a cell row of supported display labels or empty for defaults. Supplied band indices are primary; uniquely matching supplemental identities also support reordered bands. Unresolvable or ambiguous mappings fail validation. Arbitrary text subcategories and LUT bands are outside the supported subset.
 - `CSCSDB` writes version one. `SensorErrorCore` / `SensorErrorGroup` describe fundamental errors and correction posts; `CalibrationErrorGroup`, `TimeSyncError`, and `UnmodeledErrorGrid` describe the other allocations. `SPDCF` combines weighted `GLASCorrelation` components. References resolve within their containing DES. Covariance matrices must remain positive semidefinite after encoding; correlation weights must still sum to one at their encoded precision. Optional `adj` / `errcov_c4` cover all supplied adjustable parameters and preserve the original error model.
 - `CSEXRB.exploitation` accepts `ExploitationInfo` with collection criteria, imaging operations and quality metrics. Supplied target ID and time must match image-header `tgtid` and `idatim`. `CSRLSB` stores a row-by-column grid of four corner time offsets. `CSWRPB` stores supplied warping polynomials; framing warps require CSSFAB calibration with a 1-by-1 fiducial array. NFX does not warp pixels.
 

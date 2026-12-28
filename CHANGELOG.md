@@ -1,5 +1,17 @@
 # NFX changelog
 
+## 1.0.0
+
+Released 28 December 2026. This is the first stable release of NFX.
+
+- Promoted the reviewed MATLAB and C++17 APIs without interface changes.
+  The library, both Windows gateways and Add-On Manager report `1.0.0`.
+- Published the MATLAB installer, source ZIP, optional Windows
+  accelerators, eight PDF manuals and SHA-256 checksums.
+
+See the [release notes](RELEASE_NOTES.md) for installation, upgrade
+instructions and qualification limits. NFX Web retains version 0.1.0.
+
 ## 1.0.0-rc.1
 
 First release candidate for the MATLAB library and optional native reader.
@@ -21,5 +33,5 @@ First release candidate for the MATLAB library and optional native reader.
   example, MATLAB completion metadata and measured user, build,
   requirements, coverage and test manuals.
 
-[Candidate notes](RELEASE_NOTES.md) describe qualification and limits.
-NFX Web maintains a separate version.
+[Candidate notes](https://github.com/mdegan2020/NFX/blob/v1.0.0-rc.1/RELEASE_NOTES.md)
+describe the original review build.

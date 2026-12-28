@@ -1,4 +1,4 @@
-# Build an NFX release candidate
+# Build an NFX release
 
 Use the repository checkout for release engineering. For installation,
 read the [library instructions](INSTALL.md),
@@ -112,22 +112,22 @@ exercises acceleration and MATLAB fallback, then removes the toolbox.
 The source ZIP is tested in a separate session. Logs are under
 `artifacts/release`. Failures leave a temporary workspace for inspection.
 A successful first qualification also saves
-`artifacts/release/v1.0.0-rc.1-qualification.json`. Keep this local record
+`artifacts/release/v1.0.0-qualification.json`. Keep this local record
 of all three file hashes and the measurement hashes with the logs.
 Both repeat builds and verification require it. The checks inspect the
 structure of the toolbox signature. They make no publisher trust claim.
 
 ## Review the outputs
 
-The versioned folder `output/release/v1.0.0-rc.1` contains three artifacts
+The versioned folder `output/release/v1.0.0` contains three artifacts
 and `SHA256SUMS`. Each distribution includes a `release.json` inventory
 with hashes for the files beside it, the full source revision and the
 build host's MATLAB version. The two library distributions contain
-manuals 1–7. Find all eight review PDFs under `output/pdf`.
+manuals 1–7. Find all eight PDFs under `output/pdf`.
 
 For a repeat build, run `buildtool package` again without changing the
 source, toolchain, measurements or binaries. The task retains a previously
-verified review set and checks the fresh build against the same inputs.
+verified distribution and checks the fresh build against the same inputs.
 It installs a private copy of the retained set after checking the local
 record again. The two ZIPs must match byte for byte. Compare all installed toolbox files,
 the version, GUID, installation paths, guide and release floor. MATLAB
@@ -136,7 +136,24 @@ exact installer and its checksum together. NFX preserves MATLAB's package
 and MEX bytes. A fresh MEX compile introduces a new embedded identifier.
 
 If inputs change, archive the previous output folder, qualification
-record and logs together before assembling another review set. A published
+record and logs together before assembling another distribution. A published
 tag must continue pointing to the original revision. No build task
 uploads files or creates tags.
-Keep review artifacts and generated evidence out of Git.
+Keep generated artifacts and evidence out of Git.
+
+## Publish a stable release
+
+1. Verify the clean commit, the three package hashes, the eight PDF
+   revisions and the upgrade path. Keep the local qualification record.
+2. In a separate publishing directory, copy the three qualified files
+   and the eight PDFs. Start `SHA256SUMS` with the three original entries
+   and append the SHA-256 values and filenames of the PDFs. Leave the
+   build output and its three-entry checksum file intact.
+3. Create an annotated version tag at the qualified commit. Include the
+   checksums in the annotation. Push the branch and tag together.
+4. Prepare a draft GitHub release for the existing tag. Use the release
+   notes with links pinned to the tag. Upload only the three packages,
+   eight PDFs and combined `SHA256SUMS`. Exclude test inputs, platform
+   kits, local logs and qualification records.
+5. Compare the draft downloads with the staged bytes. Publish the
+   verified draft and check the public downloads and tag again.

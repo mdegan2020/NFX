@@ -1,4 +1,4 @@
-"""Build the eight NFX review volumes with pdfLaTeX and Python 3.10+."""
+"""Build the eight NFX technical manuals with pdfLaTeX and Python 3.10+."""
 
 from __future__ import annotations
 
@@ -619,7 +619,7 @@ def main() -> None:
         os.replace(file, PDF / file.name)
     # Only remove this invocation's own intermediate files on success.
     shutil.rmtree(WORK)
-    print(f"Review PDFs: {PDF}")
+    print(f"Technical manuals: {PDF}")
 
 
 if __name__ == "__main__":

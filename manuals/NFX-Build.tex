@@ -65,7 +65,7 @@ image and a six-sample region. Locate the installed manuals in the
 \code{manuals} folder beside \code{src}.
 
 \begin{terminal}
-Get-FileHash -Algorithm SHA256 -LiteralPath .\NFX-1.0.0-rc.1.mltbx
+Get-FileHash -Algorithm SHA256 -LiteralPath .\NFX-1.0.0.mltbx
 \end{terminal}
 \begin{matlab}
 which nfx.File -all
@@ -74,10 +74,10 @@ disp(v)
 disp(g.reader)
 disp(g.openjpeg)
 \end{matlab}
-For the first candidate, MATLAB reports \code{1.0.0-rc.1} through NFX.
-Add-On Manager uses the numeric version \code{0.99.0.1}. Close sessions
-using an old copy before upgrading. Install the new version with
-replacement enabled. Use Add-On Manager to remove an installed toolbox.
+For this release, \code{nfx.version()} and Add-On Manager both report
+\code{1.0.0}. Close sessions using an older copy before upgrading.
+Install the new version with replacement enabled. Use Add-On Manager
+to remove an installed toolbox.
 
 \subsection{Use the source ZIP}
 Extract the ZIP to a fresh directory and follow the next page.
@@ -89,7 +89,7 @@ regression suite, qualification scripts and manual sources.
 Extract the matching win64 ZIP to its own directory. Add the extra
 \code{src} path using Set Path. Keep the library path in place. Check
 that both gateways are available and report the same NFX version as
-the library. The candidate binaries were tested on MATLAB R2026a
+the library. The binaries were tested on MATLAB R2026a
 Update 4 and require the Microsoft Visual C++ x64 runtime. To disable
 them, remove the extra path, restart MATLAB and repeat the checks.
 Both availability flags should now be false.
@@ -397,9 +397,9 @@ session using the same extracted kit. Supply that absolute path to
 and the two MATLAB release identifiers. Only load MAT files you created
 and trust. The kit README describes the result contents and the
 inventory comparison.
-\folio{Build the review manuals}{Keep the authored LaTeX and build
-tools under version control. Compiled review PDFs and measurement
-reports stay local.}
+\folio{Build the technical manuals}{Keep the LaTeX sources and build
+tools under version control. Publish the eight PDFs as release assets.
+Keep measurement reports local.}
 \subsection{Toolchain and commands}
 Install Python 3.10 or later and put \code{pdflatex} on PATH. The
 required packages appear in \code{manuals/nfxmanual.sty}. The tested setup uses
@@ -431,7 +431,7 @@ Open the eight PDFs under \code{output/pdf}. Check the revision, table
 of contents, page links, headings, wrapped examples and coverage input
 dates. A failed build leaves diagnostics under \code{artifacts/manuals}.
 Run \code{git status --short} to confirm that generated files remain
-untracked by Git. The review build does not create a release tag,
+untracked by Git. The manual build does not create a release tag,
 package a toolbox or publish files.
 
 \subsection{Publication checklist}
@@ -448,7 +448,7 @@ Check the applicable notices and exclude local imagery and test reports.
 
 \folio{Package a qualified checkout}{Start from the full source
 repository on the Windows build host. Use the release procedure in
-\code{release/README.md} and keep generated files local.}
+\code{release/README.md} and retain the local test records.}
 \subsection{Prepare the evidence}
 Run \code{buildtool gateways} to compile and fingerprint both adapters.
 Run the native and MATLAB test plans on the release sources. Include
@@ -463,7 +463,7 @@ matlab -batch "buildtool package"
 matlab -batch "buildtool verify"
 \end{terminal}
 
-\subsection{Inspect the three downloads}
+\subsection{Inspect the three packages}
 The packaging task checks the MATLAB files and completion metadata,
 rebuilds the measured manuals and verifies the version and binary
 digests. It selects source files from the Git revision. In fresh

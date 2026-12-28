@@ -10,7 +10,7 @@ function [value, gateways] = version() %#codegen
     %   Availability does not imply support for every decoder operation.
     %
     %   See also nfx.File.read, nfx.JPEG2000
-    value = '1.0.0-rc.1';
+    value = '1.0.0';
     if nargout > 1
         if coder.target('MATLAB')
             gateways = nfx.internal.gatewayVersions();

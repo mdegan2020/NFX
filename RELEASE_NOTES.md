@@ -1,27 +1,36 @@
-# NFX 1.0.0-rc.1
+# NFX 1.0.0
 
-This candidate is available for review. In MATLAB, `nfx.version()` returns
-`'1.0.0-rc.1'`. Add-On Manager displays **0.99.0.1** because R2026a
-requires a numeric version. The toolbox identifier stays the same for
-updates. The first stable version remains pending review.
+NFX is a MATLAB library for reading, creating and editing NITF 2.1
+files. The first stable release includes a standalone C++17 image
+decoder and optional Windows accelerators. The MATLAB reader and
+uncompressed writer work with base MATLAB.
 
 ## Choose a download
 
 | File | Choose it for |
 | --- | --- |
-| `NFX-1.0.0-rc.1.mltbx` | Add-On Manager installation, examples and seven manuals |
-| `NFX-1.0.0-rc.1-source.zip` | The same MATLAB library and documentation plus C++17 sources, standalone native tests and build tools |
-| `NFX-1.0.0-rc.1-win64.zip` | Optional Windows acceleration for either installation |
+| [NFX-1.0.0.mltbx](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-1.0.0.mltbx) | Recommended MATLAB installation with examples and seven manuals |
+| [NFX-1.0.0-source.zip](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-1.0.0-source.zip) | The same MATLAB library and documentation plus C++17 sources, standalone native tests and build tools |
+| [NFX-1.0.0-win64.zip](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-1.0.0-win64.zip) | Optional Windows acceleration for either installation |
 
-Check the downloaded file against `SHA256SUMS` with
-`Get-FileHash -Algorithm SHA256 -LiteralPath <file>` in PowerShell.
-Choose either the toolbox or the source distribution. Open the toolbox
-in MATLAB or extract the source ZIP and use Home, Set Path, Add Folder
-to add only `src`. Run `examples/nfxGettingStarted.m` in the Editor.
-The example verifies 24 samples without external data. Run
-`which nfx.File -all` to check for duplicate copies.
+GitHub's automatic source archives contain the repository checkout.
+For the packaged source with manuals, use **NFX-1.0.0-source.zip** above.
 
-## What to try
+1. Check the file against [SHA256SUMS](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/SHA256SUMS).
+   In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath .\NFX-1.0.0.mltbx`
+   or substitute the file you downloaded.
+2. Open the toolbox in MATLAB and choose Install. Alternatively, extract
+   the source ZIP and use Home, Set Path, Add Folder to add only `src`.
+3. Run `which nfx.File -all` to check for duplicate copies.
+   `nfx.version()` should return `'1.0.0'`. Run `examples/nfxGettingStarted.m`
+   in the Editor to verify 24 samples without external data.
+
+**Upgrading from the candidate** — Close sessions using the old copy.
+Replace version `0.99.0.1` in Add-On Manager with `1.0.0`, or switch
+the source path to the new folder. Replace any previous accelerators
+with the matching win64 download. The public API is unchanged.
+
+## Highlights
 
 - Open a file with `[file, ok, status] = nfx.File.read(path)`. Inspect
   headers, TREs, text and data extensions before loading pixels. Request
@@ -52,13 +61,13 @@ This software is based in part on the work of the Independent JPEG Group.
 
 ## Qualification and limits
 
-- The qualification host runs MATLAB R2026a Update 4 on Windows x64.
-  R2023b is the minimum target. Execution on R2023b, other platforms
-  and licensed MATLAB Coder compilation remain unverified. The ordinary
-  MATLAB reader and NC writer need no external codecs or compiler.
+- Tested on one Windows x64 host with MATLAB R2026a Update 4.
+  R2023b is the minimum target. Other MATLAB releases, other platforms
+  and licensed MATLAB Coder compilation remain unverified.
 - The evidence covers public NITF products including WorldView-2,
   independently generated codec examples, simulations and derived
-  controls. See the coverage manual for the measured test selections.
+  controls. The [coverage manual](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Coverage.pdf)
+  lists the measured test selections.
   The software supports the documented subset of NITF 2.1.
 - C5 and M5 are read formats. New JPEG2000 encoding requires the
   optional Windows OpenJPEG executable or MEX. Supported lossless
@@ -67,7 +76,8 @@ This software is based in part on the work of the Independent JPEG Group.
 - The documented SENSRB level-8 scanner exception allows an absent
   velocity module for pushbroom and whiskbroom imagery. Check the
   MATLAB guide when strict profile compliance is required.
-- NFX Web 0.1.0 is a separate distribution. These downloads carry
-  no Web runtime, test imagery or private reference documents.
+- [NFX Web 0.1.0](https://github.com/mdegan2020/NFX/tree/v1.0.0/web)
+  is versioned separately. Download its [metadata reader guide](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Web.pdf).
+  The three packages contain no Web runtime or test imagery.
 
 See the [changelog](CHANGELOG.md) for the main changes.
