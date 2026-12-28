@@ -1,8 +1,9 @@
 # NFX test and compatibility notes
 
-From the repository root, run `runTests()` or `runTests(Coverage=true)` in MATLAB
-for NFX only. Its classes and fixtures live in `tests/nfx/`; coverage measures
-`src/+nfx/` and reports go under ignored `coverage/nfx/`.
+Run `runTests()` from the repository root in MATLAB. The runner discovers
+the concrete test classes in [tests/nfx](nfx/). Their shared base class
+`NfxTest` sets up isolated paths and temporary folders. See the
+[coverage instructions](#coverage-review) for optional tests and reports.
 
 For a separate MATLAB installation, build the [offline platform
 kit](platform/README.md). It exercises the source suite and can run
@@ -23,14 +24,26 @@ independent reference corpus and reproducible public API benchmarks.
 
 ## What the suite checks
 
+The [MATLAB TRE catalog](../TRE_SUPPORT.md#catalog) lists the public classes
+and lookups. The suites below group related behaviors. A test class can
+cover several tags, and one tag can have tests in several classes.
+
 | Suite | Checks |
 | --- | --- |
 | `CoderKitTest` | All portable MATLAB reference probes, independent byte expectations, failure classification, source export, copied-folder execution, hashes and result archives without a Coder license |
-| `TREDeserializeTest`, `TREInspectionTest` | Concrete byte round trips, malformed payloads and selectors, scalar missing results, stable IDs and order, nested wrappers, SENSRB continuations, independent copies, bounded display, and exact uint64 metadata |
+| `TREDeserializeTest`, `TREInspectionTest` | Concrete byte round trips, malformed payloads and selectors, scalar missing results, stable IDs and order, nested wrappers, SENSRB continuations, independent copies, bounded display and exact uint64 metadata |
+| `TREDecodeVariantsTest` | Optional groups, numeric precision, unknown fills, binary values, covariance layouts and continuation failures |
+| `StorageShapeTest` | Varying comment counts, native image types and sizes, independent TRE payload lengths and owner stores |
+| `PublishedTRETest`, `PublishedTREBoundaryTest` | Independent expected bytes, malformed fields, loop bounds, typed access and display, round trips, conditional fields, Unicode lengths, binary byte order, large offsets and covariance |
+| `ImageIndexTest` | Deferred index creation, C5 and M5 addressing, budgets, stale sources and failure priority |
+| `ReaderRobustnessTest`, `ReaderToolsTest` | Truncated directories and frames, malformed overflow, crop comparisons, codec limits and benchmark diagnostics |
+| `ReaderScaleTest` (opt-in) | File offsets above 4 GiB, many segments, large masks, uncompressed images and five full-resolution NPJE planes |
+| `InteroperabilityTest` | Pixel digests, independent expectations, negative controls and optional corpus comparisons by decoder |
 | `ReaderIndexTest`, `NativePixelReaderTest` | Independent literal headers, source bounds, optional fields, B/F/T native samples, partial blocks and malformed layouts |
 | `NativeReaderTest` | Decoder selection, MATLAB fallback, native parity, byte order, geometry, padding, argument validation and failure atomicity. Pass `NativeReader=true` for MEX tests. |
 | `CommercialInteropTest`, `FileReadTest` | Unclassified marking bytes, matching SECURA copies, legacy CSPROA, PIAIMC and USE00A warnings, cloud imagery and interleaved overflow |
-| `SensorInteropTest` | Early module-12 boundaries, alternate numeric spellings, exact replay, edits and invalid continuations |
+| `SensorInteropTest`, `SensorVelocityCompatibilityTest` | Early module-12 boundaries, alternate numeric spellings, exact replay, invalid continuations and the [level-8 scanner exception](../README.md#known-sensrb-velocity-deviation) |
+| `OpenJPEGTest`, `OpenJPEGMexTest` (opt-in) | Codestream markers, exact sample recovery, reduced resolutions, snapshot edits, backend selection and decoder failures |
 | `WaveletInteropTest` | Encoder-independent C8 packets, 8–16 bit decode, layer placement, region reads, unsupported variants and memory estimates |
 | `JPEG2000BackendTest` | Automatic routing with missing, unloadable or incompatible binaries, explicit backend diagnostics, full and regional reads, and failure after a decoder has been selected |
 | `NativeWaveletTest` | Mixed NPJE/EPJE segment reads, edge tiles, budgets, failure order and exact snapshots. Pass `NativeReader=true, OpenJPEG=encoder`. |
@@ -69,7 +82,7 @@ independent reference corpus and reproducible public API benchmarks.
 | `MICIDATest` | Ten published MIIS examples, independent permutation-table checks, all usage bytes, UUID formats, case and uniqueness, count/exact payload limits, repeated instances, file overflow and pixel readback |
 | `WrapperTest` | Context grammar, nesting, effective owners, asynchronous/frame restrictions, child lengths, snapshot precedence, and removal |
 | `SensorTest`, `SensorFieldTest`, `SensorContinuationTest`, `SensorSeriesReadTest` | All 15 SENSRB modules, dynamic fields, numeric limits, attitude rounding, uncertainty indices, content prerequisites, continuation boundaries, series regrouping, loop limits and reader round trips |
-| `RSM*Test` | All eight current RSM records, coefficient/grid order, coordinate domains, adjustment and covariance definitions, PSD/PD checks, complete-set identities, chip mappings, alternate editions and covariance union, section overflow and reader round trips |
+| `RSM*Test` | The eight [Set AB records](../README.md#replacement-sensor-models), coefficient and grid order, coordinate domains, adjustment and covariance definitions, PSD/PD checks, complete-set identities, chip mappings, alternate editions, covariance union, section overflow and reader round trips |
 | `CSEXRBTest`, `ExploitationTest`, `RollingShutterTest`, `WarpingTest` | Current exploitation fields and reserved area, criteria/metric registries, exact timing integers, corner order, polynomial order and conditional sensor fields |
 | `SensorDESHeaderTest`, `AttitudeTest`, `EphemerisTest`, `EarthOrientationTest` | Typed snapshot proof, UUID/header limits, version/coordinate variants, exact Julian epochs, JPL normalization, sample counts, optional derivatives and independent bytes |
 | `FieldAlignmentTest`, `TelescopeOpticsTest` | Scanner pairs, framing grids, calibration/homography arrays, per-frame/time transforms, focal/time counts, ordering and conditional fields |
@@ -96,11 +109,20 @@ suite, with explicit outcomes and a result archive.
 
 GLAS/GFM tests use literal field expectations, `inspectCSEXRB`, a separate full-covariance cursor oracle, and complete file reconstruction through `inspectContainer`. The latter walks both user-defined and extended areas and verifies each overflow owner. Tests include scanner/framer products and a standalone synthetic example. They do not evaluate GSET/PMA/DGA scientific conformance or geolocation accuracy. The optional current CSCSDB adjustment-correlation area is tested against its explicit byte-count markers; the contradictory packing/minimum-length statements remain documented and cannot establish profile conformance.
 
-`helpers/decodeMotion.m` reconstructs native motion frames from literal NITF offsets and an independent block/frame/band loop. Motion tests use exact small byte strings and multiple native types; MATLAB reader round trips cover still and quick-look products because the legacy reader does not establish multi-frame MIE correctness. Timing expectations include separately calculated integer products above 2^53 and UINT64_MAX. The writer manifest test checks 420 filename entries; the reader integration test writes and reads 650 members across FILE001/FILE002. The latter takes several minutes on the development machine. A real read-only later destination exercises partial publication while preserving the prior manifest.
+`helpers/decodeMotion.m` reconstructs native motion frames from literal NITF
+offsets and an independent block, frame and band loop. Tests use small byte
+strings and multiple native types. MathWorks reader round trips cover still
+images and quick looks. Timing expectations include integer products above
+2^53 and UINT64_MAX. The writer manifest test checks 420 filename entries.
+The reader integration test writes and reads 650 members across FILE001 and
+FILE002. A read-only destination exercises partial publication while
+preserving the prior manifest.
 
 ## Profile requirements and test mapping
 
-The common format suites above test each record's conditional fields and byte order. Profile suites test relationships across those records. All fixtures are synthetic and self-contained; no test reads the ignored reference library.
+The format suites check conditional fields and byte order. Profile tests
+check relationships across records using self-contained synthetic fixtures.
+The [optional corpus](interop/README.md) runs separately when selected.
 
 | Pinned requirement | Implementation and regression evidence |
 | --- | --- |
@@ -120,9 +142,9 @@ The common format suites above test each record's conditional fields and byte or
 | Appendix AF context/override semantics | `FrameContextTest`, `CollectionContextTest`: physical precedence, frame/time boundaries, nested scopes, cross-file targets and explicit ambiguous-override failure |
 | MISB ST 1204.3 Appendix E and Table 14 | `MICIDATest`: all ten published MIIS examples and a separately implemented permutation oracle |
 
-Reference decisions:
+### Interpreting the references
 
-- The local SNIP PDF filename contains 2025-01, but its actual identity is **1.2 CN1, 29 February 2024**. The generated citation follows the document identity.
+- The generated SNIP citation uses the document identity **1.2 CN1, 29 February 2024**.
 - Appendix X's band field definitions and sections X.6.3/X.7.4, plus SNIP Table 17-1 and its explicit symmetric mask 293601280, require CWAVE with FWHM. Appendix X Table X9 requirement 4 contradicts those definitions by calling bit 23 asymmetric. Encoding and tests follow the consistent field definitions and the explicit SNIP mask.
 - MIE section 6.12 prose says FLSTnnn; normative requirement 116 says FILEnnn. Output uses FILE001, FILE002, etc.
 - The current Appendix M explicit CSCSDB adjustment-correlation fields conflict with older zero-reserved packing/minimum-length statements. Generic bytes follow the counted field definitions. That optional area fails the sole GLAS SNIP path until the conflict is resolved.
@@ -132,61 +154,48 @@ Reference decisions:
 
 ## Coverage review
 
-Optional Windows codec tests run with `runTests(OpenJPEG=encoder)` or a supplied
-`NFX_OPENJPEG` environment variable. They use the pinned OpenJPEG 2.5.4 binary,
-an independent codestream marker oracle and MATLAB decoder round trips. The
-default runner explicitly excludes these tests when no encoder is configured.
-See [the prototype notes](../prototypes/openjpeg/README.md) for setup and scope.
-`observeOpenJPEG(encoder)` in `examples/` records synthetic timings, temporary
-byte counts and pre/post MATLAB memory; it does not measure transient peaks or
-encoder-process memory. These are observations, not portable resource bounds.
+For the measured release results and their scope, see the
+[1.0.0 coverage manual](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-Coverage.pdf).
+Use the [MATLAB test plan](../manuals/NFX-MATLAB-Test-Plan.tex) and
+[native test plan](../manuals/NFX-Native-Test-Plan.tex) to reproduce the
+corresponding checks. Test counts depend on the revision and enabled options.
 
-NFX coverage reports include every implementation file under `src/+nfx/`, including private helpers. Inspect `coverage/nfx/html/index.html` and `coverage/nfx/cobertura.xml` after a coverage run. No NFX source exclusions are applied.
+```matlab
+results = runTests(Coverage=true);
+```
 
-Known defensive paths that are not exercised by the normal public file workflow:
+The [runner](../runTests.m) measures all MATLAB source under `src/+nfx/`,
+including private helpers. Open `coverage/nfx/html/index.html` for the
+line report or use `coverage/nfx/cobertura.xml` for automated processing.
+The reports are local and ignored by Git. Record the revision, MATLAB
+release and options alongside any measurements you compare.
 
-- Attachment-ID exhaustion at `flintmax`: exercising it would require approximately nine quadrillion attachments/removals. IDs are private and are not weakened for testing.
-- The private decimal formatter's width guard: public metadata validators constrain values to their encoded widths. It remains a last check against an internal regression.
+| Option | Additional checks |
+| --- | --- |
+| `OpenJPEG=encoder` | Windows executable tests. The default path comes from `NFX_OPENJPEG`. See [OpenJPEG setup](../prototypes/openjpeg/README.md#try-it). |
+| `OpenJPEGMex=true` | [In-memory OpenJPEG gateway](../prototypes/openjpeg/README.md#in-memory-mex-backend) |
+| `NativeReader=true` | [Native reader gateway](../native/README.md#windows-mex) |
+| `Corpus=manifest` | [Independent reader fixtures](interop/README.md) |
+| `LargeData=true` | Large offsets, images, masks and [compressed collections](#opt-in-large-compressed-collection) |
 
-The final profile milestone's 1,013-test run measured 8,544 of 8,584 executable lines (99.53%). The 40 uncovered lines include defensive private-format/attachment guards, metadata constructor alternatives, invalid-template/manifest-limit branches, missing asynchronous timing, and SNIP early exits for unsupported timing. Focused tests cover exact bytes, calendar and native-integer boundaries, wrapper scope/precedence, complete collection references, selected SNIP relationships, missing blocks, and protected publication; a high line percentage does not establish every combination of those conditions. MICIDA checks retain all ten published MISB ST 1204.3 Appendix E examples and an independent Table 14 permutation oracle. The fresh profile reviewer independently verified 142 focused tests after resolving five profile findings, including comment inheritance, citation grammar, quick-look wavelengths and sorted complete-image identifiers.
+A test with multiple tags requires all corresponding options. For example,
+the executable and MEX comparisons require both `OpenJPEG=encoder` and
+`OpenJPEGMex=true`. The MATLAB runner measures MATLAB source. The native
+coverage procedure measures C++ separately.
 
-Review branches as well as line percentages: a one-line conditional can count as covered even when its body was skipped. Tests cover valid/invalid reports, native uint8/uint16 paths, block/representation choices, and the filesystem error paths above. Measured decision/condition coverage requires the separately licensed [MATLAB Test coverage metrics](https://www.mathworks.com/help/matlab/ref/matlab.unittest.plugins.codecoverageplugin.forfolder.html), which are unavailable in the development installation. Platform crashes, power loss, and simultaneous publication by other processes are not simulated; publication is not claimed to be a crash-safe transaction.
+A covered line can contain an untested branch. Decision and condition
+metrics require [MATLAB Test](https://www.mathworks.com/help/matlab/ref/matlab.unittest.plugins.codecoverageplugin.forfolder.html).
+Defensive branches include attachment ID exhaustion at `flintmax` and
+the private decimal formatter's width guard. The suite exercises file
+publication failures but does not simulate power loss, platform crashes
+or simultaneous writers.
 
-The bounded-reader acceptance run passed all 1,924 tests, including the
-OpenJPEG cases and the separately completed 650-member collection case.
-The remaining suite was rerun with coverage: 15,328 of 15,640 executable
-implementation lines (98.005%). The large split-list case is retained in the
-normal `runTests` suite; its earlier passing result was reused for this
-acceptance run because the later change only added image replacement.
-Reader tests include native and compressed products, canonical payload
-preservation, supported RSM/ECF GLAS SNIP products, complete collection
-contexts, explicit pending local contexts, source budgets and malformed data.
-
-`UnknownTRETest` checks opaque binary snapshots on file/image/text owners,
-known wrapper children, repeated identities and removal, manual tag probes,
-user/extended-area preservation, overflow up to 99,999 payload bytes, MIE
-collection round trips, incomplete semantic reports and strict SNIP refusal.
-Malformed framing and malformed known payloads remain hard read failures.
-
-The unknown-TRE milestone passed a fresh full run of **1,960 tests** on
-R2026a Update 4, including OpenJPEG and the 650-member collection case.
-All changed MATLAB files passed Code Analyzer. The coverage percentages
-above describe earlier milestones; coverage was not remeasured for this run.
-
-The additional-TRE milestone passed a fresh full run of **2,150 tests** on
-R2026a Update 4, including OpenJPEG and the 650-member collection case.
-All 60 changed MATLAB files passed Code Analyzer. A fresh GPT-6 Astra Extra
-High review identified polygon precision, engineering character-set and
-cloud-reference issues; fixes and regression tests passed follow-up review.
-
-The additional-TRE focused coverage run passed **190 tests** and exercised
-**1,482 of 1,542 new source lines (96.11%)**. It includes independent field
-bytes for all nine extensions, the published STANAG CRC vector, owner and
-wrapper access, raw/native engineering conversions, physical length limits,
-polygon topology, cloud references and quality-image associations. Uncovered
-lines are mainly constructor alternatives and defensive formatting/input
-branches. This percentage covers the newly added source files, not the
-entire repository or every possible metadata combination.
+For TRE coverage, `UnknownTRETest` includes opaque binary snapshots on
+file, image and text owners, nested records, manual tag probes, overflow
+up to 99,999 payload bytes and strict SNIP refusal. Malformed framing and
+malformed known payloads remain read failures. `AdditionalTRETest` checks
+the STANAG CRC vector, engineering conversions, polygon topology, cloud
+references and quality-image associations.
 
 ## Deferred I/O and structural transfer
 
@@ -209,28 +218,18 @@ eager, streamed and structural writes.
 
 ## Opt-in large compressed collection
 
-The 2026-10-02 verification passed 2,900 NFX tests with OpenJPEG, followed by
-241 affected tests after two review fixes, including two new regressions.
-The single 5000-by-15000 frame test also passed, with independent `nitfread`
-verification. This covers 2,903 distinct passing cases.
-The twenty-frame full-resolution case is available but was not executed
-on the busy development machine. A fresh GPT-6 Astra Extra High review
-confirmed both findings resolved; Code Analyzer reported no issues in the
-changed MATLAB files. Compiled compatibility and R2023b remain unverified.
-
 `runTests(OpenJPEG=encoder)` includes the bounded compressed collection
 matrix and a 20-frame sequence of small images. It excludes `LargeData` tests.
-Run `runTests(OpenJPEG=encoder, LargeData=true)` to additionally qualify one
-and twenty 5000-by-15000 uint16 frames (3 GB of source pixels for twenty).
-The round trip retains
-source and decoded arrays, plus codestreams and codec workspace; allow ample
-free RAM and temporary disk space. This synthetic ramp case verifies scale
-and exact pixels, not real-scene compression ratios or decoder certification.
-Cross-check representative products with an independent reader.
+Use `runTests(OpenJPEG=encoder, LargeData=true)` to include one and twenty
+5000-by-15000 `uint16` frames. Twenty frames use 3 GB for source pixels
+alone. The round trip retains the source and decoded arrays, codestreams
+and codec workspace. Allow ample free RAM and temporary disk space. The
+single-frame test includes an independent `nitfread` check. Synthetic ramps
+verify scale and exact pixels. Compression ratios depend on image content.
 
 ## Memory observation
 
-On Windows MATLAB:
+Run the memory helper in MATLAB on Windows.
 
 ```matlab
 addpath(fullfile('tests', 'nfx'));
@@ -239,7 +238,9 @@ observations = measureMemory();
 
 This creates an 8192 × 8192 uint16 image (128 MiB), observes process memory before/after attachment, metadata/TRE edits, file composition, validation, and writing, then removes its output. These observations can miss transient peaks and are not performance assertions. Pixel writes use block-sized native arrays and byte buffers; metadata operations do not intentionally copy or convert the whole image.
 
-The final R2026a Update 4 observation allocated 134,217,728 image bytes and observed the same 128 MiB process-memory increase. Subsequent attachment, metadata edits, composition, validation and writing showed no additional retained process-memory increase in that run. The output was 134,219,626 bytes. These are pre/post observations from a warmed session, not peak-allocation bounds or performance guarantees.
+Run [`observeOpenJPEG(encoder)`](../examples/observeOpenJPEG.m) to record
+synthetic codec timings, temporary bytes and changes in MATLAB memory.
+This measurement excludes transient peaks and memory in the encoder process.
 
 ## Release and Coder review
 
@@ -247,7 +248,9 @@ NFX 1.0.0 was developed and tested with MATLAB R2026a Update 4 on Windows. R2023
 
 Implementation retains generation intent, with no imports or extrinsic fallbacks. The host-only `publishCollection` helper isolates try/catch for precise partial-publication diagnostics; metadata, planning, validation and pixel/byte paths retain applicable annotations. Native pixel types, homogeneous serialized TRE records, typed segment arrays, fixed coefficient vectors, explicit byte assembly, and ordinary validation structs avoid unnecessary image conversion. ABPP reductions use native blocks of at most 65,536 samples and cache their scalar statistics.
 
-Compilation and generated-byte parity remain unverified because MATLAB Coder is unavailable. Specific remaining work:
+Use the [portable Coder kit](../CODER_TESTS.md) to check compilation and
+generated-byte parity on a licensed installation. The following issues
+still require verification.
 
 - `File.write` uses [`tempname`](https://www.mathworks.com/help/matlab/ref/tempname.html), which has no documented C/C++ generation support. Temporary creation needs a supported target implementation that preserves destination protection; replacing it with an unchecked fixed filename would weaken behavior.
 - [`movefile` generation](https://www.mathworks.com/help/matlab/ref/movefile.html) has directory restrictions and platform-dependent behavior. Generated publication/overwrite/error semantics require verification on the actual target.

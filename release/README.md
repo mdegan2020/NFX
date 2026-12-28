@@ -25,6 +25,27 @@ The [R2026a toolbox format](https://www.mathworks.com/help/releases/R2026a/matla
 uses numeric versions. NFX maps `1.0.0-rc.N` to `0.99.0.N` in
 Add-On Manager. A stable version such as `1.0.0` maps to itself.
 
+## Check the MATLAB TRE catalog
+
+When adding or changing a TRE, update [TRE_SUPPORT.md](../TRE_SUPPORT.md#catalog)
+in the same revision. Keep [CURRENT_TRES.md](../CURRENT_TRES.md) as a
+navigation page. The Markdown table is maintained by hand.
+
+1. Run `python manuals/build.py` and compare the MATLAB guide's **Concrete
+   tagged record extensions** table with the Markdown catalog. Check each
+   class and its lookup columns, including the three metadata wrappers.
+   [The manual builder](../manuals/build.py) reads the class declarations
+   and typed methods on File, ImageSegment and TextSegment.
+2. Check wire tags against [recognition](../src/+nfx/private/knownTRE.m)
+   and [display dispatch](../src/+nfx/private/displayTRERecords.m).
+   Compare lookup availability with [attachment](../src/+nfx/+internal/TREStore.m)
+   and [wrapper placement](../src/+nfx/private/wrapperLegal.m) before describing
+   where a record can be added.
+3. Check the [validation limits](../TRE_SUPPORT.md#validation-boundaries)
+   and [opaque tags](../TRE_SUPPORT.md#remaining-definitions). Update links
+   in the reader and test guides when a section moves. Keep measured test
+   results with the coverage manual for the corresponding release.
+
 ## Prepare the test inputs
 
 Use two clean copies of the same revision, with identical line endings.

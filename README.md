@@ -2,21 +2,25 @@
 
 A MATLAB toolbox for constructing, reading, and writing NITF files through a compact object-oriented API in the `nfx` namespace.
 
-**[Download NFX 1.0.0](https://github.com/mdegan2020/NFX/releases/tag/v1.0.0)** · [Install](#installation) · [MATLAB guide](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-MATLAB-Guide.pdf) · [Release notes](RELEASE_NOTES.md)
+**[Download NFX 1.0.0](https://github.com/mdegan2020/NFX/releases/tag/v1.0.0)** · [Install](#installation) · [MATLAB guide](https://github.com/mdegan2020/NFX/releases/download/v1.0.0/NFX-MATLAB-Guide.pdf) · [TRE catalog](TRE_SUPPORT.md#catalog) · [Release notes](RELEASE_NOTES.md)
 
-NFX writes NITF 2.1 files with multiple uncompressed blocked images, standard text segments, and data extension segments (DESs). Images support dense real `uint8` and `uint16` pixels, explicit unclassified metadata, and MONO, RGB, or MULTI representation. Blocks default to 1024 × 1024; partial edge blocks are zero padded. Concrete spectral, airborne, motion timing, and wrapper TREs complement RPC00B and FREESA. Oversized metadata areas use derived `TRE_OVERFLOW` DESs.
+NFX reads and writes unclassified NITF 2.1 files with multiple images,
+text segments and data extension segments (DESs). The default read returns
+metadata and leaves image pixels on disk. The uncompressed writer accepts
+dense real `uint8` and `uint16` samples in MONO, RGB or MULTI images. Blocks
+default to 1024 × 1024 with zero padding at partial edges. See the
+[image storage table](#tests-and-limits) for compressed formats.
 
-[Additional TRE support](TRE_SUPPORT.md) covers GEOPSB, BNDPLC, XMLDCA,
-SECURA envelopes, PIXQLA, CSCCGA, MSTGTA, BLOCKA and ENGRDA. It also adds
-NODISPLY pixel-quality masks and binary/percentage cloud-cover grids.
-The guide describes owner rules, engineering-data conversion, and validation
-boundaries for polygons, XML and security documents.
+The [MATLAB TRE catalog](TRE_SUPPORT.md#catalog) lists every concrete tagged
+record extension, its purpose and the owners with typed lookups. It covers
+[placement and continuations](TRE_SUPPORT.md#placement-and-special-handling),
+[quality masks and cloud grids](TRE_SUPPORT.md#quality-and-cloud-images) and
+[validation limits](TRE_SUPPORT.md#validation-boundaries). NFX derives
+`TRE_OVERFLOW` DESs for oversized metadata areas and preserves
+[unknown tags](READING.md#unknown-tres) as opaque payloads.
 
-[Published TRE coverage](CURRENT_TRES.md) lists 51 additional concrete
-classes, their validation boundaries, and the definitions still unavailable.
-
-NFX targets MATLAB R2023b and newer. Local testing uses R2026a. The MATLAB
-reader and uncompressed writer use base MATLAB. The regression suite also
+NFX targets MATLAB R2023b and newer. The release was tested on R2026a.
+Reading and uncompressed writing work in base MATLAB. The regression suite
 uses Image Processing Toolbox for independent MathWorks reader checks.
 NFX requires neither GDAL nor NITRO.
 
@@ -59,17 +63,17 @@ private state. [Portable platform checks](tests/platform/README.md)
 separate MATLAB release testing from generated-code execution. The
 R2023b target and licensed Coder compilation still need confirmation.
 
-An optional [OpenJPEG prototype](prototypes/openjpeg/README.md) adds Windows-only
-lossless NPJE/EPJE JPEG 2000 single-frame segments, including motion frames.
-Choose the downloadable OpenJPEG 2.5.4 executable or build the optional
+The optional [OpenJPEG encoder](prototypes/openjpeg/README.md) creates
+lossless NPJE or EPJE JPEG 2000 segments on Windows, including single-frame
+motion segments. Choose the OpenJPEG 2.5.4 executable or the
 [in-memory MEX backend](prototypes/openjpeg/README.md#in-memory-mex-backend).
 The MEX supports encoding and decoding. New compression uses 8 or 16 bits.
 The [reader](READING.md#jpeg2000) also handles compatible unsigned C8 inputs
 with 9–15 bits per component. Rewriting preserved codestreams needs no encoder.
-This experimental path is outside the MATLAB Coder goal and compressed SNIP
-support. MIE collections can use the documented C8 configuration.
-Run its tests with `runTests(OpenJPEG=encoder, OpenJPEGMex=true)` after building
-the MEX, or omit `OpenJPEGMex` to test the basic executable setup.
+The experimental encoder is outside the MATLAB Coder goal. The selected SNIP
+profile excludes compressed images. MIE collections support the documented
+C8 configuration. See [codec tests](prototypes/openjpeg/README.md#tests-and-timing)
+for both backends.
 
 ## Offline browser metadata
 
@@ -212,8 +216,9 @@ examples path for a synthetic read/edit/write demonstration. It uses
 
 ## Inspecting attached TREs
 
-Each supported concrete TRE has `deserialize(payload)`. Owners select the
-decoder through a method named for the type:
+Find a tag and its direct owners in the [MATLAB TRE catalog](TRE_SUPPORT.md#catalog).
+Each concrete class has a `deserialize(payload)` method. To inspect an attached
+record, call the method named for its tag on the owner.
 
 ```matlab
 rpc = image.RPC00B;
@@ -243,11 +248,13 @@ lookup and parsing failures use status checks without `try/catch`. Status has
 where available. `NotFound` and `InvalidSelector` distinguish lookup failures.
 
 Decoded objects are independent editable values at their **encoded precision**.
-Editing one leaves the stored snapshot unchanged. To replace an attachment,
-remove its ID and add the edited copy; the new attachment receives a new ID
-and goes at the end. Deserializers cover the layouts NFX emits and require
-byte-identical re-encoding. They return failure for unsupported layouts or
-noncanonical payloads rather than silently normalizing them.
+Editing one leaves the stored snapshot unchanged. To replace a user-supplied
+attachment, remove its ID and add the edited copy. It receives a new ID at
+the end of the list. Most decoders check that re-encoding reproduces the
+input bytes. Some also accept [documented import variants](READING.md#supported-content),
+including BNDPLC coordinate spellings and early SENSRB continuation breaks.
+An untouched attachment retains the original bytes even when a decoded
+copy would serialize differently.
 
 Files, text segments, and wrappers provide the same access pattern for their
 supported TRE types. Wrapper access inspects direct children; frame/context
@@ -269,11 +276,11 @@ Encoded sentinel categories use
 `NaN` for unknown values, `10` for BANDSB NIIRS greater than 9.9, and `1e-100`
 for a SENSRB positive standard deviation encoded as underflow zero.
 
-Compressed images expose their derived original NPJE/EPJE record through
-`image.J2KLRA`; its reserved attachment ID is zero. The returned copy is
-editable, while the stored record remains derived from compression.
-For engineering matrices, use [ENGRDA's typed conversion helpers](TRE_SUPPORT.md).
-The reader remains limited to the documented NFX layouts.
+A C8 image exposes its original NPJE or EPJE layer information through
+`image.J2KLRA`. The reserved attachment ID is zero. The stored record is
+derived from compression. See [placement rules](TRE_SUPPORT.md#placement-and-special-handling)
+for other exceptions and [ENGRDA](TRE_SUPPORT.md#engineering-data) for
+typed engineering matrices.
 
 Unknown tags read from a file retain their exact opaque payloads, including
 inside supported wrappers and overflow. `image.tre(index)` displays their
@@ -282,11 +289,10 @@ tag and size without requiring a decoder. `status.metadata_complete` and
 writing preserves these records; requested SNIP enforcement rejects them.
 See [unknown TRE inspection and removal](READING.md#unknown-tres).
 
-Run `addpath('src', 'examples'); inspectionExample();` for a complete example.
-The core storage stays homogeneous, typed methods have concrete return classes,
-and the tag-based display dispatcher returns no heterogeneous object. This
-preserves the Coder design intent; no MATLAB Coder license is available and
-compiled compatibility has not been tested.
+Run [`inspectionExample()`](examples/inspectionExample.m) with `src` and
+`examples` on the MATLAB path. The core storage stays homogeneous, typed
+methods have concrete return classes and the display dispatcher returns
+no heterogeneous object. See [Coder limits](#tests-and-limits).
 
 ## Text and support data
 
@@ -337,7 +343,11 @@ is known. Leave both vertical reference fields blank when all heights are unknow
 
 `MTIMSA` keeps `dt` and `dt_multiplier` as native `uint64`, including values above `flintmax`. Its derived `dt_size` supports one through eight bytes; an explicit width must fit every delta. Timestamps preserve their supplied decimal text and permitted unknown digits.
 
-Wrappers support ordered `+` snapshots and `removeTRE`, like their file and image owners. NFX validates supported nesting, effective file/image context, and payload bounds. Frame and collection index membership, cross-file references, exact timing, and actual frame storage are implemented below. Profile validation covers the explicitly bounded SNIP and MIE cases described below.
+Wrappers support ordered `+` snapshots and `removeTRE`. NFX validates
+nesting, effective file or image scope and payload size. Use
+`file.effectiveTREs(imageIndex, frameIndex)` for the records that apply
+to a frame. See [wrapper placement](TRE_SUPPORT.md#placement-and-special-handling)
+and [motion collection validation](#motion-collections-and-manifests).
 
 `MICIDA` associates each supplied camera UUID with a MISB ST 1204.3 textual core identifier. It validates structure version 01, sensor/platform/window or minor-ID usage, UUID versions 1/4/5 and variant, and the two hexadecimal check digits. Counts and text lengths derive automatically. Each instance supports 1–999 cameras within 99,985 payload bytes; attach further instances as needed. Supplied letter case is preserved, while camera/core uniqueness checks ignore it.
 
@@ -407,7 +417,10 @@ does not establish strict conformance to those requirements.
 
 ## Replacement sensor models
 
-Run `addpath('src','examples'); file = rsmExample();` for a complete synthetic adjusted-model example, then call `file.write(...)` with a destination path.
+Run [`rsmExample()`](examples/rsmExample.m) with `src` and `examples` on the
+path for a synthetic adjusted model. Use `file = rsmExample()` and then
+`file.write(...)` with a destination path. For RSMAPA, RSMDCA and RSMECA,
+see the [limits on cross-record checks](TRE_SUPPORT.md#relationships-that-need-external-checks).
 
 NFX writes supplied RSM Set AB models using `RSMIDA`, `RSMPCA`, `RSMPIA`, `RSMGGA`, `RSMGIA`, `RSMAPB`, `RSMECB`, and `RSMDCB`. These records attach to an image with the same snapshot/removal behavior as other TREs. A writable set requires one identification record, polynomial sections or grid sections (or both), consistent original-image identifiers and editions, and complete section coverage. Section directories are required for multiple sections. Their sizes divide the inclusive RSM image domain; sections may have fractional sizes. Separate editions of one original image may occupy different segments. Segments sharing both a known original-image ID and edition must carry identical sets; different known original images require different editions.
 
@@ -557,7 +570,12 @@ covers the selected case above. MIE validation covers the documented
 original-resolution NC and single-frame C8 subset. NFX does not fit or
 evaluate RPC models.
 
-MATLAB Coder remains a design priority: implementation uses qualified names, applicable `%#codegen` annotations, and native pixel storage. No Coder license is available, and compiled compatibility is **not verified**. Temporary-file creation and publication still need a supported, tested generated-code path. The small `publishCollection` host helper isolates try/catch needed to report partial publication; its callers and metadata/byte paths retain generation intent. R2023b execution is also unverified.
+MATLAB Coder remains a design priority. Implementation uses qualified names,
+applicable `%#codegen` annotations and native pixel storage. Compiled
+compatibility and R2023b execution remain **unverified**. Temporary-file
+creation and publication need a tested generated-code path. The host helper
+`publishCollection` isolates the exception handling used to report partial
+publication.
 
 The [portable Coder kit](CODER_TESTS.md) exports source for a separate licensed
 machine and archives concrete compilation/execution results. Run

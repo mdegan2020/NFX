@@ -1,31 +1,31 @@
 # Portable MATLAB Coder checks
 
-The reader is usable independently of this kit. These probes measure Coder
-compatibility; they do not promise that the whole toolbox compiles. Local
-development has MATLAB R2026a without a MATLAB Coder license, so actual
-compilation and generated execution remain pending on a licensed machine.
+Use this kit to check selected NFX entry points on a machine with MATLAB
+Coder. The MATLAB reader works independently of the kit. The NFX 1.0.0
+qualification on R2026a exercised the MATLAB references. Compilation and
+generated execution remain unverified. A successful probe establishes the
+result for its tested entry point, types and bounds.
 
 ## Transfer and run
 
-On the development machine:
+Create the source ZIP from the NFX checkout in MATLAB.
 
 ```matlab
 archive = exportCoderTests;
 ```
 
-Copy the returned source ZIP to the other machine and extract it. Open the
-extracted folder as MATLAB's current folder, then run:
+Extract the returned ZIP on the target machine and open the extracted
+folder as MATLAB's current folder. Run the probes and locate the results.
 
 ```matlab
 report = runCoderTests;
 disp(report.archive)
 ```
 
-Bring back the **result ZIP** named by `report.archive`. It contains the
-diagnostics needed for a compatibility-fix pass. The source bundle needs
-neither Git nor Codex, connectors, downloaded standards, or test data.
-Synthetic inputs are generated locally. Normal MATLAB with its JVM is
-required for source SHA-256 hashes.
+Return the **result ZIP** named by `report.archive`. It contains the
+diagnostics needed to investigate failures. The bundle generates synthetic
+inputs locally and works offline without Git, reference documents or
+external test data. Start MATLAB with its JVM enabled for source hashes.
 
 Use MATLAB R2023b or later with MATLAB Coder installed and licensed. A
 supported, selected C compiler is required for the default MEX checks.

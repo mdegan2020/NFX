@@ -64,9 +64,9 @@ resolution grid. A default-initialized region selects the entire source.
 source shape for a `WaveletJob`. Use `region.resolve(source, true).shape(source)`
 for its output. Both plans apply the sample budget to the output.
 OpenJPEG uses the requested reduction level and the reader copies only
-the intersecting part of each decoded tile. The NC path uses the existing
-single-block decoder. Rebuild earlier binaries with `buildNativeReader()`
-to use the updated gateway.
+the intersecting part of each decoded tile. The NC path uses the
+single-block decoder. If your gateway lacks region support, install a
+matching build or rebuild with `buildNativeReader()`.
 
 ## Windows MEX
 
@@ -98,7 +98,7 @@ a specific executable. Build output stays under `artifacts/native` and
 the ignored binary is `src/+nfx/+internal/readerMex.mexw64`. Close any
 other MATLAB sessions using that binary before rebuilding. To return to
 source-only use, select `Backend="matlab"` or unload and remove the binary.
-The [original OpenJPEG MEX](../prototypes/openjpeg/README.md#in-memory-mex-backend)
+The [OpenJPEG MEX](../prototypes/openjpeg/README.md#in-memory-mex-backend)
 has a separate build and remains the in-memory encoder. Run
 `runTests(NativeReader=true, OpenJPEG=encoder)` with the OpenJPEG CLI
 executable to include mixed multi-segment JPEG2000 tests.

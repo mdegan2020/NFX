@@ -93,7 +93,7 @@ the path, run the current comparison from the checkout root.
 
 ```matlab
 runMetadataParity()
-% Include nine additional local file selections when M11 is installed.
+% Include nine additional selections from the local tests/data/m11/suite directory.
 runMetadataParity(M11=true)
 ```
 
@@ -104,7 +104,9 @@ rejections. Accepted detached records must replay byte for byte in MATLAB.
 The extra cases exercise malformed counters and dates, the level-8
 scanner exception, cross-record references and independent fills.
 
-For historical checks, run the export above first. Use a clean MATLAB session per revision with
+### Compare the two MATLAB baselines
+
+Run the export above first. Use a clean MATLAB session per revision with
 only that checkout's `src` and the current `web/tests` on the path. With
 the current repository as the working directory, capture one result per
 revision under the ignored test directory. Check `which nfx.SENSRB` first.
@@ -114,25 +116,26 @@ folder = fullfile(pwd, 'web', 'tests', 'data');
 exportMatlabReference(folder, fullfile(folder, 'm11.json'))
 ```
 
-Use `m10.json` for the earlier revision. Compare from the project root.
+Use `m10.json` for the original baseline (`20be5fad`) and `m11.json` for
+the interoperability baseline (`c1ce962`). Compare from the project root.
 
 ```sh
 node web/tests/compare.js 20be5fad web/tests/data/m10.json
 node web/tests/compare.js c1ce962 web/tests/data/m11.json
 ```
 
-The original reader at `20be5fad` rejects an early split, the three
-files containing early breaks and the alternate latitude spelling. M11 at `c1ce962` accepts them.
-Both reject an orphan and a mismatched continuation. Their internal
-diagnostic labels can differ. The comparison preserves these differences
-and checks all 90 public properties, singleton arrays and numeric fill
-paths for every successful detached case and file selection. M11 reads
-all nine logical attachments across the three synthetic files.
+The original reader at `20be5fad` rejects an early split, the three files
+containing early breaks and the alternate latitude spelling. The reader at
+`c1ce962` accepts them and reads all nine logical attachments across the
+three synthetic files. Both reject an orphan and a mismatched continuation.
+Their internal diagnostic labels can differ. The comparison preserves these
+differences and checks all 90 public properties, singleton arrays and numeric
+fill paths for every successful detached case and file selection.
 
-M11's MATLAB byte replay check rejected two permitted encodings. Both
-current readers accept them. Appendix Z §Z.4.8.2 allows zero-padded loop
-indices. The web reader preserves `11c01.1` in the audit and both readers
-resolve it to `11c1.1`. Section Z.5.1.5 permits populated generation
+The MATLAB byte replay check at `c1ce962` rejected two permitted encodings.
+Both current readers accept them. Appendix Z, section Z.4.8.2 allows
+zero-padded loop indices. The web reader preserves `11c01.1` in the audit.
+Both readers resolve it to `11c1.1`. Section Z.5.1.5 permits populated generation
 fields at generation zero. Both readers retain each value or fill.
 Ignore these fields when interpreting an unadjusted sensor.
 
@@ -150,15 +153,15 @@ Add `--decode` to process every inventoried SENSRB. This independently
 slices the listed payloads, checks the physical-to-logical mapping and
 reports the total number of attachments, records and time samples.
 
-For the optional M11 qualification check, use the final suite from the
-repository root.
+For the optional qualification corpus, use its `suite` directory. Run
+the following command from the repository root.
 
 ```sh
 node web/tests/corpus.js tests/data/m11/suite/manifest.json --decode --m11
 ```
 
-The intermediate `tests/data/m11/qualification` set has 53 images.
-Omit `--m11` when exploring that set or a different corpus.
+Use `--m11` only for that fixture set. Omit it when exploring a different
+corpus, including the smaller `tests/data/m11/qualification` directory.
 
 The `--m11` check verifies 27 readable products, 55 images and 160,000
 time/value pairs against the physical bytes. If the manifest includes
@@ -175,7 +178,7 @@ checkout, install the browser test dependencies above and run
 node web/tests/browsers.js --m11 path/to/extracted-kit
 ```
 
-This uses the final suite and the three kit fixtures as disk-backed
+This uses the qualification suite and the three kit fixtures as disk-backed
 files. It compares cold worker replies to the ES build, checks the
 budget for each selection and issues nine concurrent detached requests.
 All products remain local.
@@ -183,15 +186,16 @@ All products remain local.
 For a MATLAB comparison of the same nine SENSRB-bearing products, pass
 the containing suite directory as the third argument of
 `exportMatlabReference`. Append that directory to each `compare.js`
-command. The older baseline agrees on four selections (65,000 posts).
-It rejects five with alternate padding or early splits. M11 agrees on
-all nine. No corpus or reference output is distributed with the reader.
+command. The original baseline agrees on four selections (65,000 posts)
+and rejects five with alternate padding or early splits. The interoperability
+baseline agrees on all nine. No corpus or reference output is distributed
+with the reader.
 
 ## Qualification
 
 The [web manual](../manuals/NFX-Web.tex) includes requirements, integration
 examples, the build and the test plan. Use
-`python manuals/build.py --web-only` for its local review PDF.
+`python manuals/build.py --web-only` to build a local PDF.
 
 After compiling the native metadata tests and web package, run the
 following from the checkout root. Adjust the executable path for other

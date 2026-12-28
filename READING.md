@@ -193,11 +193,10 @@ fails, the returned value and its completeness flags describe the original
 state. The diagnostic identifies the failed request. Writing leaves the
 caller's original value unchanged.
 
-Automatic `.data` loading uses the existing dependent-property getter, with
-host I/O excluded by `coder.target('MATLAB')`. Generated code can use already
-loaded arrays; it rejects deferred access. No handle cache, `subsref` overload,
-or heterogeneous decoded collection is introduced. Compiled compatibility
-remains unverified locally because no MATLAB Coder license is available.
+The dependent `.data` getter loads deferred pixels only in MATLAB. The
+`coder.target('MATLAB')` guard excludes that host I/O from generated code.
+Load the array before passing it to a generated entry point. See
+[validation boundaries](#validation-boundaries) for Coder qualification.
 
 Use `numel(file.images)` before selecting an image in a file that might
 contain only text or support data. Typed TRE methods return a new concrete
@@ -266,14 +265,17 @@ A handling code needs a system. Codes requiring additional fields, including
 `MarkingsUnchecked` sets `metadata_complete=false` because NFX does not
 interpret the markings or establish permission to share a file.
 
-The [additional TRE guide](TRE_SUPPORT.md) lists the newer concrete schemas.
+The [MATLAB TRE catalog](TRE_SUPPORT.md#catalog) lists all concrete classes,
+their direct owners and [placement rules](TRE_SUPPORT.md#placement-and-special-handling).
+Some recognized records have [unchecked relationships](TRE_SUPPORT.md#validation-boundaries).
+
 SECURA retains document bytes and validates its envelope, but external
 security-document validation remains incomplete. Such files expose
 `SecurityDocumentUnchecked` and `metadata_complete=false`, even if every
 tag is recognized. Their valid stored content can still be rewritten.
 
 SENSRB reading and writing also accept the documented
-[level-8 scanner velocity deviation](README.md#known-sensrb-velocity-deviation):
+[level-8 scanner velocity deviation](README.md#known-sensrb-velocity-deviation).
 Pushbroom and Whiskbroom records may omit module 10 while retaining level 8.
 
 `sensor = file.images(1).SENSRB` consolidates continuation chunks into one
@@ -512,7 +514,7 @@ compatible decoder in this order. The same choices apply to
 1. The [native reader](native/README.md) uses OpenJPEG to decode one
    1024-square tile at a time per active decoder. It copies samples directly
    into MATLAB arrays and releases the tile's 32-bit component buffers.
-2. The [original OpenJPEG MEX](prototypes/openjpeg/README.md#in-memory-mex-backend)
+2. The [OpenJPEG MEX](prototypes/openjpeg/README.md#in-memory-mex-backend)
    decodes a full segment in memory. Choose `'mex'` to require this adapter.
 3. MATLAB's `imread` decodes a temporary raw codestream file.
    Choose `'matlab'` to use this path regardless of installed binaries.
@@ -524,7 +526,7 @@ For 9–15 bits, automatic selection skips gateways without extended precision
 support. Rebuild the gateway to enable native decoding at those precisions.
 An absent, unloadable or incompatible adapter is skipped in automatic
 mode. Choose `'native'` to require either compatible compiled decoder,
-or `'mex'` to require the original OpenJPEG adapter. File and segment
+or `'mex'` to require the OpenJPEG MEX adapter. File and segment
 reads return `MissingDependency` if the requested support is unavailable.
 Standalone `decode` raises an error on failure.
 
@@ -560,11 +562,11 @@ samples, compressed bytes, and codec workspace. Memory warnings include an
 estimate for OpenJPEG's int32 component buffers but do not predict peak usage.
 
 No OpenJPEG encoder is needed to read or rewrite an unchanged compressed
-image. Its compression snapshot retains the original codestream, J2KLRA and
-COMRAT; imported encoding metrics are empty because they are not on wire.
-Replacing or editing `image.data` discards that snapshot. Compression after
-a pixel edit is an explicit operation using the existing OpenJPEG prototype.
-This host codec path is outside the Coder scope.
+image. Its snapshot retains the original codestream, J2KLRA and COMRAT.
+Imported encoding metrics are empty because the format does not store them.
+Replacing or editing `image.data` discards that snapshot. To compress the
+replacement pixels, call [`image.compress`](prototypes/openjpeg/README.md#try-it)
+explicitly. This host codec path is outside the Coder scope.
 
 ## A complete MIE collection
 
@@ -728,15 +730,11 @@ sensor-model accuracy. Request the supported profile checks separately:
 report = file.validate(SNIP_COMPLIANT=true);
 ```
 
-Core code targets R2023b and later; local execution uses R2026a. Ordinary
-native reading does not require GDAL or NITRO. The regression suite also
-uses MathWorks `nitfread` as an independent still-image oracle and therefore
-requires Image Processing Toolbox. JPEG2000 backend behavior is tested on
-the local MATLAB installation.
+The MATLAB reader targets R2023b and later and runs without GDAL or NITRO.
+The regression suite uses MathWorks `nitfread` as an independent still-image
+check and therefore requires Image Processing Toolbox.
 
-Class structure, homogeneous TRE storage and explicit parse status preserve
-the Coder design intent. Varying array dimensions and varying primitive
-pixel classes are separate compilation questions. No local Coder license
-is available; MATLAB execution and source review do not prove compiled
-compatibility. Host filesystem, codec and publication services are excluded
-from core generated-code claims.
+The release was tested on R2026a. R2023b execution and MATLAB Coder
+compilation remain unverified. The [portable Coder checks](CODER_TESTS.md)
+exercise variable array dimensions and pixel types separately. Host
+filesystem, codec and publication services have separate dependencies.

@@ -1,18 +1,23 @@
-# OpenJPEG prototype
+# OpenJPEG encoding and decoding
 
-Experimental Windows-only, numerically lossless JPEG 2000 encoding for NFX.
-The pinned codec is OpenJPEG 2.5.4. MATLAB can use an executable or an optional
-in-memory MEX backend;
-Python, GDAL, NITRO and MATLAB Coder are not required.
+NFX supports experimental, numerically lossless NPJE and EPJE encoding on
+Windows using OpenJPEG 2.5.4. Supply an executable or use the optional
+[in-memory MEX](#in-memory-mex-backend). Reading an existing file and
+rewriting an unchanged codestream require no encoder. See the
+[decoder choices](../../READING.md#jpeg2000) for MATLAB and native reads.
+Neither encoding path requires Python, GDAL, NITRO or MATLAB Coder.
 
 ## Try it
 
-From the repository root, run `./tools/setupOpenJPEG.ps1` in PowerShell. It
-downloads the official Windows x64 release, verifies the pinned SHA-256, and
-extracts it under ignored `artifacts/openjpeg/`. OpenJPEG's license is reproduced
-in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). The script prints the
-executable path. No codec is downloaded
-automatically during ordinary toolbox use or testing.
+For the executable backend, run [`./tools/setupOpenJPEG.ps1`](../../tools/setupOpenJPEG.ps1)
+in PowerShell from the repository root. It downloads the official Windows
+x64 release, verifies the pinned SHA-256, extracts it under the ignored
+`artifacts/openjpeg/` directory and prints the executable path. Ordinary
+toolbox use and testing never download a codec. See
+[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) for the license.
+
+For the prebuilt MEX, follow the [Windows accelerator instructions](../../release/ACCELERATORS.md)
+and skip to [Encode and decode](#encode-and-decode).
 
 ```matlab
 addpath('src', 'examples');
@@ -24,8 +29,8 @@ file.write(fullfile('artifacts', 'openjpeg', 'example.ntf'), ...
 disp(metrics)
 ```
 
-For an existing valid single frame with right-justified pixels and 1024-square
-blocks:
+For an existing single frame, use right-justified pixels and 1024-square
+blocks. This example supplies a file header and selects EPJE.
 
 ```matlab
 image = image.compress(encoder, Profile='EPJE');  % Or 'NPJE' (default)
@@ -35,11 +40,11 @@ file.write('compressed.ntf');
 
 `image.compression` exposes the immutable codestream, derived J2KLRA payload,
 structural inspection and timings. Native pixels stay in `image.data`.
-Compression is eager: validation and writing never run the codec again.
-`image.uncompress()` drops the encoding and restores the existing uncompressed
-behavior. Replacing or editing pixels also drops the encoding and its derived
-TRE. Metadata edits retain it; incompatible block dimensions or justification
-fail validation. Attached files retain their value snapshots.
+Compression is eager. Validation and writing reuse the snapshot.
+`image.uncompress()` drops the encoding. Replacing or editing pixels
+also drops the encoding and its derived TRE. Metadata edits retain the
+snapshot. Incompatible block dimensions or justification fail validation.
+Attached files retain their value snapshots.
 
 New compression puts J2KLRA last in `tre_records`. An imported J2KLRA
 may appear between other TREs. In both cases its reserved ID is zero.
@@ -60,8 +65,8 @@ with 9–15 bits per component and other layer targets.
   Targets may be unattainable on small or highly compressible imagery. J2KLRA
   records the requested targets and the achieved final codestream bitrate.
 - NPJE uses LRCP, one tile-part per tile and one TLM with implicit tile indices.
-  This prototype limits NPJE to 16,382 tiles, following Table D-13's single-TLM
-  form conservatively despite broader multiple-TLM language elsewhere.
+  NFX limits NPJE to 16,382 tiles following Table D-13's single-TLM form,
+  despite broader multiple-TLM language elsewhere.
 - EPJE uses RLCP, one tile-part per resolution per tile, then physically orders
   all lowest-resolution tiles before all next-resolution tiles. TLM entries use
   explicit two-byte tile indices and four-byte lengths. Up to 65,535 tiles are
@@ -84,73 +89,71 @@ with 9–15 bits per component and other layer targets.
 results = runTests(OpenJPEG=encoder, Coverage=true);
 ```
 
-Without `OpenJPEG=...` or `NFX_OPENJPEG`, `runTests` explicitly excludes the
-optional codec tests. Existing uncompressed tests need no external encoder.
-Codec tests include an independent file-based marker parser, corrupted marker
-rejection, exact MATLAB `imread`/`nitfread` round trips, multiband and edge cases,
-reduced-resolution NPJE/EPJE comparisons, snapshot behavior and mixed segments.
+Without `OpenJPEG=encoder` or `NFX_OPENJPEG`, the runner excludes tests
+tagged `OpenJPEG`. The in-memory gateway has a [separate option](#tests-and-timing).
+Codec checks use an independent marker parser, corrupted markers, exact
+`imread` and `nitfread` round trips, multiband and edge cases, reduced
+resolutions, snapshot edits and mixed segments. See the [coverage guide](../../tests/README.md#coverage-review)
+for measured results and the options used to reproduce them.
 
-The initial prototype qualification on R2026a Update 4 passed **1,056 tests**,
-including 43 optional
-OpenJPEG tests, with no failures or incomplete tests. Implementation line
-coverage was **8,803 / 8,853 (99.44%)**. Uncovered prototype lines include
-external-codec/version failure and defensive format/size branches; the large
-tile/band limits and every malformed codestream combination are not exercised.
-An independent fresh GPT-6 Astra Extra High review found one early bounds-check
-issue, which was fixed and regression-tested, and no unresolved findings.
+`nfx.JPEG2000.inspect(bytes, profile)` checks marker lengths, tile-part
+boundaries, TLM indices and lengths, PLT packet coverage and counts, and
+physical ordering for the supported profiles. It does not decode entropy
+data, prove rate-control targets or certify general JPEG 2000 conformance.
 
-`nfx.JPEG2000.inspect(bytes,profile)` checks only this prototype's bounded
-configuration. It walks marker lengths and tile-part boundaries, checks TLM
-indices/lengths, PLT packet coverage/counts and physical ordering. It is not a
-general JPEG 2000 validator, does not decode entropy data or prove requested
-rate-control targets, and is not a conformance certification.
+If the executable reports `nfx:OpenJPEGRawLayout` for valid dimensions,
+use `image.compress(Backend='mex', Profile='EPJE')` or select NPJE and omit
+the executable path. The MEX bypasses the OpenJPEG 2.5.4 command-line raw
+input check that can reject some combinations of dimensions and precision.
 
 Single motion frames may carry `.M` categories and MTIMSA timing. Collections
-can assemble these captured C8 snapshots without invoking the encoder during
-planning or writing; see [compressed collections](../../README.md#compressed-motion-frames).
+can reuse these C8 snapshots during planning and writing. See
+[compressed collections](../../README.md#compressed-motion-frames).
 `MemoryWarningBytes` on `compress` or `nfx.JPEG2000` defaults to 4 GiB and warns
 without blocking when the estimated buffers exceed that threshold. The estimate
 includes two native-size buffers and, for MEX, its int32 component arrays.
-Additional tile/packet workspace and compressed output can increase memory;
-this is not a peak-memory guarantee. `Inf` silences the warning.
+Additional tile and packet workspace and compressed output can increase
+peak memory. Set `MemoryWarningBytes=Inf` to silence this warning.
 
-Lossy/visually lossless encoding, multi-frame compressed segments (CB/MB),
-IMODE X, masks, arbitrary codestream import, heterogeneous component precision
-and compressed SNIP enforcement remain outside this prototype. The SNIP
-validator explicitly rejects C8. Collection support covers original-resolution
-NC and the documented single-frame NPJE/EPJE C8 configuration.
-This optional encoding path is exempt from the MATLAB Coder goal. Execution has
-been tested on MATLAB R2026a Update 4; compiled compatibility is not claimed.
+Lossy or visually lossless encoding, multi-frame compressed segments (CB/MB),
+IMODE X, masks, arbitrary codestream import and heterogeneous component
+precision are outside the encoder's scope. The SNIP validator rejects C8.
+Collection support covers original-resolution NC and the documented
+single-frame NPJE/EPJE C8 configuration. The host encoder is outside the
+MATLAB Coder scope.
 
-Both encoders default to one thread; `Threads=N` selects a positive integer
-thread count. Executable raw input is staged
-in row chunks. Native pixels and compressed bytes remain in MATLAB memory;
-normalization temporarily holds both codestream copies. Reported temporary
-bytes count the raw input plus encoder output, excluding the installed codec
-and destination NITF. Timings exclude raw staging and executable version checks;
-they are individual observations, not controlled performance benchmarks.
+Both encoders default to one thread. Use `Threads=N` for a positive integer
+thread count. Executable input is staged in row chunks. Native pixels
+and compressed bytes remain in MATLAB memory, with both codestream copies
+present during normalization. Executable `temporary_bytes` counts the raw
+input plus encoder output, excluding the installed codec and destination
+NITF. Encoder timings exclude raw staging and executable version checks.
 
 ## In-memory MEX backend
 
-The MEX accepts and returns MATLAB arrays directly. It stages no raw pixels
-or codestream files and launches no external encoder/decoder processes.
+The OpenJPEG MEX accepts and returns MATLAB arrays directly. It stages no
+raw pixels or codestream files and launches no external codec process.
 It uses the same profile settings, structural validation, normalization,
-J2KLRA derivation, and compression snapshots as the executable backend.
+J2KLRA derivation and compression snapshots as the executable backend.
+The [native reader](../../native/README.md) is a separate decode gateway.
 
 ### Build once
 
-On 64-bit Windows, install Microsoft Visual C++ 2022 Build Tools with its
-C++ workload and CMake tools, then select it using `mex -setup C++`. From the
-NFX root in MATLAB:
+Skip this step if you installed the prebuilt gateway. To build from source,
+install Microsoft Visual C++ 2022 Build Tools with its C++ workload and
+CMake tools on 64-bit Windows. Select the compiler using `mex -setup C++`.
+Run the build from the repository root in MATLAB.
 
 ```matlab
 binary = buildOpenJPEGMex;
 ```
 
-The build downloads SHA-256-verified OpenJPEG 2.5.4 source, builds a Release
-static library using CMake, and creates
-`src/+nfx/+internal/openjpegMex.mexw64`. A separate CMake installation can be
-selected with `buildOpenJPEGMex(CMake='C:/path/to/cmake.exe')`.
+The [build script](../../tools/buildOpenJPEG.ps1) verifies OpenJPEG 2.5.4
+source against SHA-256
+`1048d084b89ac1587e3b0dca00b863a757fed2bc1804c6355eb4bce9090356b7`.
+It builds a Release static library with CMake. The MATLAB build produces
+`src/+nfx/+internal/openjpegMex.mexw64`. Select a separate CMake executable
+with `buildOpenJPEGMex(CMake='C:/path/to/cmake.exe')`.
 The build makes no persistent MATLAB path changes. As with ordinary NFX use,
 add only `src` to the MATLAB path using the Set Path GUI if desired.
 Generated source/build files and the MEX binary remain ignored by Git.
@@ -190,83 +193,51 @@ An error from a selected decoder ends the read without a retry.
 Standalone `decode` validates the supported NPJE
 or EPJE structure and automatically identifies its progression order.
 
-Rebuild with `buildOpenJPEGMex()` for
-[`ImageSegment.readRegion`](../../READING.md#read-a-region-or-overview).
-The adapter uses OpenJPEG's resolution and decode-area controls in memory.
-Older builds still support full-image reads. For a region, automatic
-selection skips adapters without the new operation. Explicit `'mex'` then
-returns `MissingDependency`.
+For [`ImageSegment.readRegion`](../../READING.md#read-a-region-or-overview),
+the adapter uses OpenJPEG's resolution and decode-area controls in memory.
+Automatic selection skips older builds that lack the requested operation.
+An explicit `'mex'` request returns `MissingDependency` in that case.
+Install a compatible gateway or rebuild with `buildOpenJPEGMex()`.
 
-No source pixels are modified. Thread counts may affect performance differently
-by image and machine. Four threads are an example, not a required setting.
-MEX `metrics.temporary_bytes` is zero; it measures disk staging, not RAM.
+Thread counts affect performance differently by image and machine.
+`metrics.temporary_bytes` measures disk staging and is zero for the MEX.
+Measure RAM separately.
 
 ### Tests and timing
+
+From the checkout root, use the executable path from [setup](#try-it) and
+a supported pixel array. Add `src` and `examples` to the MATLAB path.
 
 ```matlab
 results = runTests(OpenJPEGMex=true, OpenJPEG=encoder);
 timings = benchmarkOpenJPEGMex(pixels, encoder, Profile='EPJE', Threads=4);
+observations = observeOpenJPEG(encoder);
 ```
 
-The benchmark is in `examples`. It uses warmed `timeit` measurements of full
-public encode/decode calls, verifies exact pixels, and compares the executable
-and MATLAB decoder against MEX with one and multiple threads. There are no
-timing assertions in the unit suite. `OpenJPEGMex=true` alone runs MEX tests
-without the executable cross-checks.
+`OpenJPEGMex=true` enables the MEX tests. Supplying the executable as
+well enables cross-checks between backends. The [large collection tests](../../tests/README.md#opt-in-large-compressed-collection)
+also require `LargeData=true`.
 
-On 2026-10-04, R2026a Update 4 / MSVC 2022 validation passed the 2,963-test
-ordinary NFX suite. After the final native allocation hardening, all 175
-affected checks passed, including exact 5000-by-15000 uint16 round trips in
-both profiles and explicit collection backend selection. An additional run
-with the MEX removed passed all 109 executable/reader/collection checks.
-A fresh independent code review had no unresolved findings. Large-data tests
-remain opt-in; the multi-GB, 20-frame stress test was not run in this iteration.
+[`benchmarkOpenJPEGMex`](../../examples/benchmarkOpenJPEGMex.m) verifies
+exact pixels and uses warmed `timeit` calls to compare the executable
+encoder and MATLAB decoder with single- and multithreaded MEX calls.
+It records encode time, decode time and disk staging for the input array.
+Repeat with `Profile='NPJE'` to compare progression orders.
 
-Final warmed `timeit` observations for a 1024-by-1024 uint16 noise image:
-
-| Profile | CLI encode, 1 thread | MEX encode, 1 thread | MEX encode, 4 threads | MATLAB decode | MEX decode, 4 threads |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| NPJE | 1.006 s | 0.424 s | 0.166 s | 0.186 s | 0.144 s |
-| EPJE | 0.991 s | 0.413 s | 0.159 s | 0.189 s | 0.134 s |
-
-This case showed about 2.4x faster encoding with one MEX thread, 6.1–6.2x
-with four threads, and 1.3–1.4x faster decoding with four threads. Single-thread
-MEX decoding was slower (0.406/0.402 s), motivating the four-thread decoder
-default. These synthetic timings depend on image content, size, thread count,
-and machine. Benchmark representative imagery before choosing a configuration.
-The MEX used zero temporary-file bytes, versus about 4.34 MB for CLI encoding.
-
-Source archive SHA-256:
-`1048d084b89ac1587e3b0dca00b863a757fed2bc1804c6355eb4bce9090356b7`.
-
-### Initial local observations
-
-`addpath('src', 'examples'); observations = observeOpenJPEG(encoder);` reproduces
-these synthetic cases. This run used R2026a Update 4 and one codec thread:
-
-| Synthetic input | Raw size | Profile | Codestream bytes | Encode seconds | Total seconds |
-| --- | ---: | --- | ---: | ---: | ---: |
-| 2048×2048 mono uint16 ramp | 8 MiB | NPJE | 5,266 | 0.214 | 0.881 |
-| Same | 8 MiB | EPJE | 5,774 | 0.209 | 0.863 |
-| 1024×1024×5 uint16 random noise | 10 MiB | NPJE | 11,195,660 | 1.403 | 2.092 |
-| Same | 10 MiB | EPJE | 11,195,787 | 1.396 | 2.071 |
-| 1024×1024 RGB uint8 ramp | 3 MiB | NPJE | 5,802 | 0.124 | 0.765 |
-| Same | 3 MiB | EPJE | 5,929 | 0.126 | 0.775 |
-
-Normalization took 0.001–0.013 seconds. The noise case used about 20.68 MiB of
-temporary files and showed a 10.68 MiB pre/post MATLAB memory increase. Other
-cases showed 0–7.63 MiB increases, affected by allocation reuse. These memory
-observations exclude the encoder process and transient peaks. Lossless encoding
-can expand noise. Ramps compress unusually well; these numbers do not predict
-performance or ratios for other datasets. Total time includes raw staging,
-version checking, encoding, normalization, inspection and temporary cleanup.
+[`observeOpenJPEG`](../../examples/observeOpenJPEG.m) runs the executable
+on monochrome and RGB ramps and five-band random noise. It reports
+codestream sizes, elapsed times, temporary disk bytes and changes in
+MATLAB memory. These measurements exclude transient memory peaks and
+the external encoder's memory. Ramps compress unusually well and lossless
+encoding can expand noise. Measure representative imagery on the target
+machine before selecting a backend or thread count.
 
 ## References
 
-- Local BPJ2K01.20, 27 October 2023, Table 8-2/8-3 and Appendices D/E.
+- BPJ2K01.20, 27 October 2023, Table 8-2/8-3 and Appendices D/E.
 - STDI-0002 Volume 1 Appendix Y, administrative update 2 July 2024.
 - [OpenJPEG 2.5.4 release](https://github.com/uclouvain/openjpeg/releases/tag/v2.5.4).
 - [Pinned encoder source and options](https://github.com/uclouvain/openjpeg/blob/v2.5.4/src/bin/jp2/opj_compress.c).
 
-Release archive SHA-256:
+The Windows executable archive has SHA-256
 `655f6111449da83f5424f76d74873116bc01ce50cc10361d2b0b4667c3e5e8c3`.

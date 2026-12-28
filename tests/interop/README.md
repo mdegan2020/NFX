@@ -33,8 +33,8 @@ maximum value of 2047 conveys 11-bit precision to the encoder. With both
 encoders, file five mixes C5, EPJE, NC, M5 and NPJE for a total of 23 images
 across five files. The CLI encodes the wavelet data. Python constructs
 the capability declaration and tile length tables. jbpy writes the
-container and J2KLRA. Independent source samples provide the expected values. The CLI and the legacy MEX share a
-codec family. MATLAB provides another decode path.
+container and J2KLRA. Source samples supply the expected values. The CLI
+and both MEX gateways use OpenJPEG. MATLAB provides another decode path.
 
 ```matlab
 manifest = fullfile('tests', 'data', 'reference', 'manifest.json');
@@ -155,13 +155,13 @@ form uses the supplied file directly and ignores the generation options.
 - Throughputs use decimal megasamples and MB for selected image data only.
   `Backend` records the request. `EffectiveBackend` identifies the resolved
   decoder. Use `"native"` for all native codecs, or `"mex"` to request
-  only the original OpenJPEG MEX and use MATLAB for other formats.
+  only the OpenJPEG MEX and use MATLAB for other formats.
   With both binaries installed, the `"native"` jobs use the C++ reader
-  and its shared codec thread budget. With only the original MEX, C8 jobs
+  and its shared codec thread budget. With only the OpenJPEG MEX, C8 jobs
   resolve to `"mex"`. Check `EffectiveBackend` before comparing results.
   For JPEG2000, rebuild both binaries with the same optimized OpenJPEG
   library first. Compare one segment and the full selection at several
-  thread counts. Short jobs can favor the original MEX, while concurrent
+  thread counts. Short jobs can favor the OpenJPEG MEX, while concurrent
   tile reads can save more time on larger single-band collections.
   `Profile` describes the selected images or the file for metadata-only
   reads. `Rows` and `Columns` describe the first image. `Threads` is a request.
