@@ -1,0 +1,115 @@
+{
+    "nfx.File.read": {
+        "inputs": [
+            {"name": "filename", "kind": "required", "type": ["file"], "purpose": "NITF file"},
+            {"name": "readAll", "kind": "namevalue", "type": ["logical", "scalar"], "purpose": "Load every image instead of deferring pixels"},
+            {"name": "readSegment", "kind": "namevalue", "type": ["double"], "purpose": "Retain these images using a row of distinct one-based indices"},
+            {"name": "IndexImages", "kind": "namevalue", "type": ["logical", "scalar"], "purpose": "Index deferred images for repeated reads"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit metadata, index and selected payload bytes"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit all retained samples across bands and frames"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native'}"], "purpose": "Select a decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "JPEG2000Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Override the C8 decoder"},
+            {"name": "JPEG2000Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Override the C8 thread count"}
+        ]
+    },
+    "nfx.File.readSegment": {
+        "inputs": [
+            {"name": "obj", "kind": "required", "type": ["nfx.File"], "purpose": "NFX file"},
+            {"name": "indices", "kind": "required", "type": ["double"], "purpose": "Row of distinct one-based image indices"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit newly requested payload bytes"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit all retained samples including previous reads"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native'}"], "purpose": "Select a decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "JPEG2000Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Override the C8 decoder"},
+            {"name": "JPEG2000Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Override the C8 thread count"}
+        ]
+    },
+    "nfx.File.readAll": {
+        "inputs": [
+            {"name": "obj", "kind": "required", "type": ["nfx.File"], "purpose": "NFX file"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit newly requested payload bytes"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit all retained samples across bands and frames"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native'}"], "purpose": "Select a decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "JPEG2000Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Override the C8 decoder"},
+            {"name": "JPEG2000Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Override the C8 thread count"}
+        ]
+    },
+    "nfx.File.write": {
+        "inputs": [
+            {"name": "obj", "kind": "required", "type": ["nfx.File"], "purpose": "NFX file"},
+            {"name": "filename", "kind": "required", "type": ["file"], "purpose": "NITF file"},
+            {"name": "Overwrite", "kind": "namevalue", "type": ["logical", "scalar"], "purpose": "Permit replacement of an existing file"},
+            {"name": "PassThrough", "kind": "namevalue", "type": ["logical", "scalar"], "purpose": "Copy eligible deferred payloads without decoding"},
+            {"name": "SNIP_COMPLIANT", "kind": "namevalue", "type": ["logical", "scalar"], "purpose": "Require supported spectral profile checks"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit total deferred input payload bytes"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit samples for each deferred image decode"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"}
+        ]
+    },
+    "nfx.ImageSegment.read": {
+        "inputs": [
+            {"name": "obj", "kind": "required", "type": ["nfx.ImageSegment"], "purpose": "Image segment"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit this segment's encoded payload bytes"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit this segment's samples"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native'}"], "purpose": "Select a decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "JPEG2000Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Override the C8 decoder"},
+            {"name": "JPEG2000Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Override the C8 thread count"}
+        ]
+    },
+    "nfx.ImageSegment.compress": {
+        "inputs": [
+            {"name": "obj", "kind": "required", "type": ["nfx.ImageSegment"], "purpose": "Image segment"},
+            {"name": "encoder", "kind": "ordered", "type": ["file"], "purpose": "Optional OpenJPEG executable path"},
+            {"name": "Profile", "kind": "namevalue", "type": ["choices={'NPJE','EPJE'}"], "purpose": "Lossless JPEG2000 profile"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','cli','mex'}"], "purpose": "Select the encoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Number of encoder threads"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"}
+        ]
+    },
+    "nfx.ImageSegment.readRegion": {
+        "inputs": [
+            {"name": "obj", "kind": "required", "type": ["nfx.ImageSegment"], "purpose": "Image segment"},
+            {"name": "Rows", "kind": "namevalue", "type": ["numeric"], "purpose": "First and last source rows, inclusive"},
+            {"name": "Columns", "kind": "namevalue", "type": ["numeric"], "purpose": "First and last source columns, inclusive"},
+            {"name": "Frame", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "One-based frame number"},
+            {"name": "Reduction", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "JPEG2000 reduction level from 0 to 5"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit encoded bytes for this region"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit returned samples across bands and frames"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native'}"], "purpose": "Select a decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "JPEG2000Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Override the C8 decoder"},
+            {"name": "JPEG2000Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Override the C8 thread count"}
+        ]
+    },
+    "nfx.MIECollection.read": {
+        "inputs": [
+            {"name": "source", "kind": "required", "type": [["file"], ["cell"], ["string"]], "purpose": "Manifest or explicit vector of member names"},
+            {"name": "readAll", "kind": "namevalue", "type": ["logical", "scalar"], "purpose": "Load every image by default"},
+            {"name": "MaxFiles", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit collection members"},
+            {"name": "MaxBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit bytes across all members"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit samples across all members"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native'}"], "purpose": "Select a decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "JPEG2000Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Override the C8 decoder"},
+            {"name": "JPEG2000Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Override the C8 thread count"}
+        ]
+    },
+    "nfx.JPEG2000.decode": {
+        "inputs": [
+            {"name": "data", "kind": "required", "type": ["uint8"], "purpose": "Raw codestream"},
+            {"name": "Backend", "kind": "namevalue", "type": ["choices={'auto','matlab','native','mex'}"], "purpose": "Select a JPEG2000 decoder"},
+            {"name": "Threads", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Native decoder thread count"},
+            {"name": "MaxPixels", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Limit decoded samples"},
+            {"name": "MemoryWarningBytes", "kind": "namevalue", "type": ["double", "scalar"], "purpose": "Warn above this estimated allocation in bytes"}
+        ]
+    }
+}

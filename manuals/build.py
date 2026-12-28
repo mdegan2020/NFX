@@ -52,6 +52,15 @@ def revision() -> str:
     return rev + (" + local edits" if changed else "")
 
 
+def product_version() -> str:
+    source = (ROOT / "src/+nfx/version.m").read_text(encoding="utf-8")
+    versions = re.findall(r"^    value = '([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)';",
+                          source, re.MULTILINE)
+    if len(versions) != 1:
+        raise ValueError("Cannot read a unique NFX product version")
+    return versions[0]
+
+
 def save(name: str, body: list[str]) -> None:
     (WORK / name).write_text("\n".join(body) + "\n", encoding="utf-8")
 
@@ -84,6 +93,8 @@ def check_traces() -> None:
             name = name.strip()
             if re.fullmatch(r"\w+Test", name):
                 path = ROOT / "tests" / "nfx" / (name + ".m")
+            elif name == "test_release.py":
+                path = ROOT / "tests" / "release" / name
             elif re.fullmatch(r"\w+_tests\.cpp", name):
                 path = ROOT / "native" / "tests" / name
             else:
@@ -582,7 +593,18 @@ def main() -> None:
     for name in (f"{v}.tex" for v in volumes):
         shutil.copyfile(HERE / name, WORK / name)
     shutil.copyfile(HERE / "nfxmanual.sty", WORK / "nfxmanual.sty")
-    save("nfxbuild.tex", [r"\renewcommand{\NFXrevision}{" + escape(revision()) + "}"])
+    identity = [r"\renewcommand{\NFXrevision}{" + escape(revision()) + "}"]
+    if (ROOT / ".git").exists() and shutil.which("git"):
+        epoch = subprocess.check_output(
+            ["git", "show", "-s", "--format=%ct", "HEAD"], cwd=ROOT, text=True).strip()
+        # Repackaging the same measurements must not redate the manuals.
+        os.environ["SOURCE_DATE_EPOCH"] = epoch
+        os.environ["FORCE_SOURCE_DATE"] = "1"
+        date = datetime.fromtimestamp(int(epoch), tz=timezone.utc).date()
+        identity.append(r"\renewcommand{\today}{" + date.isoformat() + "}")
+    if not args.web_only:
+        identity.append(r"\renewcommand{\NFXproduct}{NFX " + escape(product_version()) + "}")
+    save("nfxbuild.tex", identity)
     web = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))
     save("nfxwebversion.tex", [r"\newcommand{\WebVersion}{" + escape(web["version"]) + "}"])
     if not args.web_only:

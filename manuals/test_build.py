@@ -237,6 +237,15 @@ class ManualBuildTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build.check_traces()
 
+    def test_manual_cover_version(self):
+        for value in ("1.0.0-rc.1", "1.0.0", "1.0.1"):
+            self.make("src/+nfx/version.m", f"    value = '{value}';\n")
+            self.assertEqual(build.product_version(), value)
+        for text in ("", "    value = '1.0.0';\n    value = '1.0.1';\n"):
+            self.make("src/+nfx/version.m", text)
+            with self.assertRaises(ValueError):
+                build.product_version()
+
     def test_tex_quoting(self):
         self.assertEqual(build.escape("1_0%.#&{}"), r"1\_0\%.\#\&\{\}")
 

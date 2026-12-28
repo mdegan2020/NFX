@@ -71,12 +71,14 @@ to use the updated gateway.
 ## Windows MEX
 
 Use 64-bit MATLAB, Visual C++ 2022 with the x64 tools, the Windows SDK and
-CMake 3.21 or newer. From the repository root in MATLAB, run the following.
+CMake 3.21 or newer. Run the build from the root of the source ZIP or
+repository. The `runTests` calls on this page require the full repository.
 
 ```matlab
 mex -setup C++
 binary = buildNativeReader();
-results = runTests(NativeReader=true);
+% In the full checkout, also run the MATLAB integration tests.
+% results = runTests(NativeReader=true);
 ```
 
 The first build downloads two source archives and verifies their pinned

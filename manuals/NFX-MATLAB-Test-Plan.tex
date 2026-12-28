@@ -394,4 +394,45 @@ runMetadataParity(M11=true)
 the checkpoint harness. Record cross-release results separately.
 A successful MATLAB reference probe establishes no generated-code
 execution. Record untested targets and missing prerequisites explicitly.}
+
+\folio{Qualify the distributions}{Work in a clean checkout with
+the accelerator and MATLAB-only execution records for this revision.
+Keep the three downloads together with their SHA-256 file.}
+\caseplan{MT-19}{Installation, upgrade and return to MATLAB}
+  {Run the release unit tests, build both ZIPs and the toolbox, then use
+   the extracted library and the installed toolbox in separate MATLAB
+   sessions. Use an isolated add-on folder. Install the candidate on its
+   own, remove it and repeat over a disposable earlier-version fixture.
+   Verify only one installed identity remains. Check that the old marker
+   is gone. Remove the candidate and check that MATLAB no longer finds it.}
+  {The candidate passes in both configurations, the package paths and
+   all delivered bytes match the selected inputs and the SHA-256 sums
+   identify the exact files. No existing add-on is changed.}
+
+\subsection{Exercise the public API}
+\begin{enumerate}
+\item Check \code{which nfx.File -all}, \code{nfx.version()} and the
+completion metadata. No gateways should be visible initially.
+\item Run Getting Started. Require the original 24 unsigned samples
+and the two-row region. The region has first row 10, 14, 18 and
+second row 11, 15, 19.
+\item Add the accelerator path and check version and ABI information.
+Encode NPJE and EPJE and decode each with MATLAB, the reader gateway
+and the OpenJPEG gateway. Require exact native samples.
+\item Remove the accelerator path. Repeat Getting Started with both
+gateways unavailable.
+\end{enumerate}
+
+\subsection{Exercise packaging failures}
+Compare both class lists and counts with MATLAB test discovery.
+Reject missing or extra members, stale hashes, version drift, wrong
+installation paths, changed platform or release bounds and incomplete
+signature metadata. Require the independent local qualification record
+even when the download checksums match. Rebuild and compare ZIP bytes
+and installed toolbox files. Record any change in inputs.
+\begin{terminal}
+python -B -m unittest discover -s tests/release
+matlab -batch "buildtool package"
+matlab -batch "buildtool verify"
+\end{terminal}
 \end{document}

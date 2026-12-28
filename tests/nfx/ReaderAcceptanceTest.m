@@ -75,6 +75,14 @@ classdef ReaderAcceptanceTest < NfxTest
             t.verifyTrue(any(strcmp({report.issues.id}, 'CollectionContextChanged')));
         end
 
+        function gettingStartedReadsRegionAndRetainsPixels(t)
+            root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+            t.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, 'examples')));
+            [chip, pixels] = nfxGettingStarted();
+            t.verifyEqual(chip, uint16([10 14 18; 11 15 19]));
+            t.verifyEqual(pixels, reshape(uint16(1:24), 4, 6));
+        end
+
         function readingExampleRunsWithoutPrivateFixtures(t)
             root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
             t.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, 'examples')));

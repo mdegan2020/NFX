@@ -24,6 +24,9 @@ IMPLEMENTATION_PLAN.md
 /output/pdf/
 /output/nfx-web/
 /output/qualification/
+/output/release/
+/release/__pycache__/
+/tests/release/__pycache__/
 /web/node_modules/
 /web/dist/
 /web/tests/output/
@@ -38,6 +41,7 @@ IMPLEMENTATION_PLAN.md
 
 # MATLAB generated files and local editor state
 /build/
+/.buildtool/
 /codegen/
 slprj/
 *.mltbx

@@ -1,0 +1,142 @@
+# Build an NFX release candidate
+
+Use the repository checkout for release engineering. For installation,
+read the [library instructions](INSTALL.md),
+[Windows accelerator instructions](ACCELERATORS.md) and
+[release notes](../RELEASE_NOTES.md). The packaged READMEs link
+directly to the included files. NFX Web has its own
+[build and version](../web/README.md).
+
+## Host and identity
+
+The tested packaging host uses Windows x64, MATLAB R2026a Update 4,
+Image Processing Toolbox for regression tests, Visual Studio 2022 with
+C++ and Code Coverage Tools, CMake, Git, Python 3.10+ and pdfLaTeX.
+Use Python and pdfLaTeX on PATH. For the pinned codec and toolchain
+setup see the [build manual](../manuals/NFX-Build.tex). The ordinary
+MATLAB installation has fewer dependencies.
+
+Set the same product version in [version.m](../src/+nfx/version.m)
+and [version.hpp](../native/include/nfx/version.hpp). Update the
+[changelog](../CHANGELOG.md), [release notes](../RELEASE_NOTES.md)
+and version examples. Keep the toolbox GUID
+`00b1cf88-0066-4bab-b132-56d98767c7a6` across updates.
+The [R2026a toolbox format](https://www.mathworks.com/help/releases/R2026a/matlab/ref/matlab.addons.toolbox.toolboxoptions.html)
+uses numeric versions. NFX maps `1.0.0-rc.N` to `0.99.0.N` in
+Add-On Manager. A stable version such as `1.0.0` maps to itself.
+
+## Prepare the test inputs
+
+Use two clean copies of the same revision, with identical line endings.
+Keep the second one free of MEX binaries. Use the same absolute path to
+a local, independently checked corpus manifest for both runs. The
+[interoperability instructions](../tests/interop/README.md) describe
+the format and options for building a reference set. The public files,
+derived cases and local measurement inputs are separate from Git.
+Record which cases ran and review the coverage manual before distributing.
+
+From the primary checkout in PowerShell, select Visual C++ 2022 in MATLAB
+first with `mex -setup C++`. Close other sessions holding the two gateways.
+
+```powershell
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+.\tools\setupOpenJPEG.ps1
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Sanitize
+.\tools\buildNativeReader.ps1 -CompilerRoot $vs -Coverage
+matlab -wait -batch "buildtool gateways"
+```
+
+The gateway task runs the Release CTest programs, compiles both gateways
+and records their hashes and native build inputs in
+`artifacts/release/gateways.json`. A new compilation changes that evidence.
+Use the MATLAB and native test plans for the full verification matrix.
+Keep all test logs local and check the exit status at every step.
+
+In the primary checkout, set `manifest` to the local manifest path and
+`encoder` to the OpenJPEG 2.5.4 executable. Include the checkout's
+`manuals` folder in the session path for the coverage helper.
+
+```matlab
+result = runManualCoverage(OpenJPEG=encoder, OpenJPEGMex=true, ...
+    NativeReader=true, LargeData=true, Corpus=manifest);
+assertSuccess(result)
+```
+
+In a fresh MATLAB session at the second checkout, select its `src` and
+`manuals` folders for that session. Remove other NFX paths from that
+session, including the accelerator directory. Use the same `manifest`.
+
+```matlab
+result = runManualCoverage(SourceOnly=true, OpenJPEG='', ...
+    LargeData=true, Corpus=manifest);
+assertSuccess(result)
+```
+
+Copy the second checkout's `coverage/nfx/cobertura.xml` and
+`coverage/nfx/execution.json` to `coverage/source` in the primary checkout.
+The accelerated pair stays in `coverage/nfx`. Retain the matching
+`coverage/native` XML and JSON files from the native coverage build.
+
+## Assemble and check
+
+Use a clean Git checkout with the required measurements and unmodified
+binaries. From the primary root, run the following commands separately.
+
+```powershell
+python -B -m unittest discover -s manuals
+python -B -m unittest discover -s tests/platform
+python -B -m unittest discover -s tests/release
+matlab -wait -batch "buildtool package"
+matlab -wait -batch "buildtool verify"
+```
+
+The default `buildtool` checks MATLAB sources and validates
+[completion metadata](../src/resources/functionSignatures.json).
+`buildtool test` runs the default MATLAB regression selection.
+`package` and `verify` use the full measured runs above. They rebuild
+the manuals and compare each recorded class count with a fresh MATLAB
+selection using the same test tags. They check the measured files,
+compare the binaries to the build and execution records and select the
+distribution files from Git.
+
+The discovery, package, source and installation checks run in separate
+MATLAB sessions with a private startup script, temporary preferences
+and a session path restricted to the MATLAB installation before each
+check. The installer uses a private add-on folder and refuses to replace
+an existing NFX installation. It uses the
+[MATLAB installer](https://www.mathworks.com/help/releases/R2026a/matlab/ref/matlab.addons.install.html)
+in a self-closing `-r` session. The test installs the candidate,
+removes it, installs a disposable older-version fixture and replaces
+it with the candidate. It checks file bytes and path resolution,
+exercises acceleration and MATLAB fallback, then removes the toolbox.
+The source ZIP is tested in a separate session. Logs are under
+`artifacts/release`. Failures leave a temporary workspace for inspection.
+A successful first qualification also saves
+`artifacts/release/v1.0.0-rc.1-qualification.json`. Keep this local record
+of all three file hashes and the measurement hashes with the logs.
+Both repeat builds and verification require it. The checks inspect the
+structure of the toolbox signature. They make no publisher trust claim.
+
+## Review the outputs
+
+The versioned folder `output/release/v1.0.0-rc.1` contains three artifacts
+and `SHA256SUMS`. Each distribution includes a `release.json` inventory
+with hashes for the files beside it, the full source revision and the
+build host's MATLAB version. The two library distributions contain
+manuals 1–7. Find all eight review PDFs under `output/pdf`.
+
+For a repeat build, run `buildtool package` again without changing the
+source, toolchain, measurements or binaries. The task retains a previously
+verified review set and checks the fresh build against the same inputs.
+It installs a private copy of the retained set after checking the local
+record again. The two ZIPs must match byte for byte. Compare all installed toolbox files,
+the version, GUID, installation paths, guide and release floor. MATLAB
+generates per-build package metadata and signs the installer. Keep the
+exact installer and its checksum together. NFX preserves MATLAB's package
+and MEX bytes. A fresh MEX compile introduces a new embedded identifier.
+
+If inputs change, archive the previous output folder, qualification
+record and logs together before assembling another review set. A published
+tag must continue pointing to the original revision. No build task
+uploads files or creates tags.
+Keep review artifacts and generated evidence out of Git.

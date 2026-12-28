@@ -18,6 +18,21 @@ reader and uncompressed writer use base MATLAB. The regression suite also
 uses Image Processing Toolbox for independent MathWorks reader checks.
 NFX requires neither GDAL nor NITRO.
 
+## Release candidate
+
+**[NFX 1.0.0-rc.1](RELEASE_NOTES.md)** is under review. See the
+[changelog](CHANGELOG.md) and [release build procedure](release/README.md).
+Open the toolbox in MATLAB or add only the source distribution's `src`
+folder using Home, Set Path, Add Folder. Choose one library installation.
+Open [Getting Started](examples/nfxGettingStarted.m) in the Editor and
+click Run to write an image, read a region and check the original samples.
+
+For optional acceleration, add the matching Windows ZIP's separate
+`src` directory alongside the library. Removing this path and restarting
+MATLAB restores source-only use. The library, examples and PDF manuals
+are available without the accelerators. Generated archives and review
+manuals stay local while the candidate is under review.
+
 ### Version and compatibility
 
 ```matlab
@@ -27,7 +42,7 @@ disp(builds.reader)
 disp(builds.openjpeg)
 ```
 
-A suffix such as `-dev.1` identifies a development build. Each gateway
+A suffix such as `-rc.1` identifies a release candidate. Each gateway
 reports `available`, its NFX `version` and `info` (reader ABI or OpenJPEG
 version). An empty version identifies an unavailable build or a compatible
 older gateway without version reporting. Rebuild mismatched binaries

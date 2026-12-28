@@ -46,7 +46,7 @@ specific incorrect outcome.
 \end{enumerate}
 \callout{Reading this edition}{The standard build works without local
 test data. A measured build includes summaries and per-file tables
-computed from two local XML reports. A dated report documents its own
+computed from local XML reports. A dated report documents its own
 execution. It does not qualify another source revision.}
 
 \folio{Reproduce the measurements}{Use separate runs for functional
@@ -129,8 +129,9 @@ tests, performance tests, Coder probes and examples. It also checks
 the six root test, Coder and benchmarking entry points. The standalone
 record covers \code{native/CMakeLists.txt} and the core, header and
 test files. The checks use the actual file bytes. Different line endings
-require a new measurement. Keep gateway binaries, third-party libraries,
-toolchain versions and producer identities in the run log separately.
+require a new measurement. For selected gateways the MATLAB record
+includes SHA-256 digests of the tested binaries. Record the toolchain
+and third-party build inputs separately.
 
 \callout{Stale results}{A matching execution record binds test counts to
 a specific XML file and set of sources. Regenerate the pair if any of

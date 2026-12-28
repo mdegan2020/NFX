@@ -23,8 +23,14 @@ function results = runManualCoverage(options)
             'For source-only tests set OpenJPEG='''' and disable both MEX groups.');
         requireSourceOnly(root);
     end
+    if options.NativeReader || options.OpenJPEGMex
+        oldPath = path;
+        restorePath = onCleanup(@() path(oldPath));
+        addpath(fullfile(root, 'src'));
+    end
     folder = fullfile(root, 'coverage', 'nfx');
     inputs = sources(root);
+    binaries = gateways(root, options);
     corpus = '';
     if strlength(options.Corpus) > 0, corpus = digest(options.Corpus); end
     args = namedargs2cell(rmfield(options, 'SourceOnly'));
@@ -34,6 +40,7 @@ function results = runManualCoverage(options)
 
     if options.SourceOnly, requireSourceOnly(root); end
     assert(isequal(inputs, sources(root)) && ...
+        isequal(binaries, gateways(root, options)) && ...
         (isempty(corpus) || strcmp(corpus, digest(options.Corpus))), ...
         'nfx:ManualInputs', 'Source or manifest changed during coverage.');
     record = struct('matlab', version, 'arch', computer('arch'), ...
@@ -45,6 +52,7 @@ function results = runManualCoverage(options)
         'source_only', options.SourceOnly, ...
         'report', digest(fullfile(folder, 'cobertura.xml')));
     record.sources = inputs;
+    record.gateways = binaries;
     classes = extractBefore(string({results.Name}), "/");
     [names, ~, group] = unique(classes);
     counts = accumarray(group(:), 1);
@@ -63,6 +71,22 @@ function requireSourceOnly(root)
     assert(isempty(which('nfx.internal.readerMex')) && ...
         isempty(which('nfx.internal.openjpegMex')), 'nfx:ManualGateway', ...
         'Use a separate source checkout without either NFX MEX adapter.');
+end
+
+function hashes = gateways(root, options)
+    % Bind optional test selections to the exact binaries loaded on this host.
+    hashes = struct();
+    for name = {'reader', 'openjpeg'}
+        if (strcmp(name{1}, 'reader') && options.NativeReader) || ...
+                (strcmp(name{1}, 'openjpeg') && options.OpenJPEGMex)
+            gateway = [name{1} 'Mex'];
+            filename = fullfile(root, 'src', '+nfx', '+internal', ...
+                [gateway '.' mexext]);
+            assert(strcmpi(which(['nfx.internal.' gateway]), filename), ...
+                'nfx:ManualGateway', 'Select the gateway from this checkout.');
+            hashes.(name{1}) = digest(filename);
+        end
+    end
 end
 
 function inputs = sources(root)

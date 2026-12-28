@@ -1,5 +1,6 @@
 \documentclass[11pt,letterpaper]{article}
 \usepackage{nfxmanual}
+\renewcommand{\NFXtocsize}{\small}
 \begin{document}
 \manual{04}{Build and installation}{Build and\\installation}
   {Set up MATLAB from source, build either optional gateway, run the
@@ -53,6 +54,45 @@ Keep external files, generated images, binary libraries and reports in
 their ignored working directories. Build and test with space for large
 fixtures on both the MATLAB temporary drive and the checkout drive.
 
+\folio{Use a packaged distribution}{Choose one copy of the MATLAB
+library. Add the separate Windows accelerators only where useful.}
+\subsection{Install or replace the toolbox}
+Compare the downloaded file's SHA-256 with the corresponding line in
+\code{SHA256SUMS}. Open the \code{.mltbx} file in MATLAB and install
+the add-on. Only its \code{src} folder belongs on the search path.
+Run the Getting Started example in the Editor to verify a 24-sample
+image and a six-sample region. Locate the installed manuals in the
+\code{manuals} folder beside \code{src}.
+
+\begin{terminal}
+Get-FileHash -Algorithm SHA256 -LiteralPath .\NFX-1.0.0-rc.1.mltbx
+\end{terminal}
+\begin{matlab}
+which nfx.File -all
+[v, g] = nfx.version();
+disp(v)
+disp(g.reader)
+disp(g.openjpeg)
+\end{matlab}
+For the first candidate, MATLAB reports \code{1.0.0-rc.1} through NFX.
+Add-On Manager uses the numeric version \code{0.99.0.1}. Close sessions
+using an old copy before upgrading. Install the new version with
+replacement enabled. Use Add-On Manager to remove an installed toolbox.
+
+\subsection{Use the source ZIP}
+Extract the ZIP to a fresh directory and follow the next page.
+It includes the MATLAB examples, seven manuals, native sources and
+standalone build tests. The complete repository also contains the
+regression suite, qualification scripts and manual sources.
+
+\subsection{Add or remove Windows acceleration}
+Extract the matching win64 ZIP to its own directory. Add the extra
+\code{src} path using Set Path. Keep the library path in place. Check
+that both gateways are available and report the same NFX version as
+the library. The candidate binaries were tested on MATLAB R2026a
+Update 4 and require the Microsoft Visual C++ x64 runtime. To disable
+them, remove the extra path, restart MATLAB and repeat the checks.
+Both availability flags should now be false.
 \folio{Install the MATLAB source}{Open the NFX checkout as the current
 folder. Add only its \code{src} directory to the saved MATLAB path.}
 \subsection{Using the desktop}
@@ -405,4 +445,46 @@ plans alongside the line coverage and independent external results.
 \item Decide separately which binaries and documents to distribute.
 Check the applicable notices and exclude local imagery and test reports.
 \end{enumerate}
+
+\folio{Package a qualified checkout}{Start from the full source
+repository on the Windows build host. Use the release procedure in
+\code{release/README.md} and keep generated files local.}
+\subsection{Prepare the evidence}
+Run \code{buildtool gateways} to compile and fingerprint both adapters.
+Run the native and MATLAB test plans on the release sources. Include
+the command-line encoder, both MEX adapters, large cases and the
+interoperability manifest in the accelerated selection. Use the
+same manifest for the separate MATLAB-only selection. Copy the
+second run's XML and execution record into \code{coverage/source}.
+See the coverage manual for the required folder structure.
+\begin{terminal}
+python -B -m unittest discover -s tests/release
+matlab -batch "buildtool package"
+matlab -batch "buildtool verify"
+\end{terminal}
+
+\subsection{Inspect the three downloads}
+The packaging task checks the MATLAB files and completion metadata,
+rebuilds the measured manuals and verifies the version and binary
+digests. It selects source files from the Git revision. In fresh
+MATLAB sessions it packages the toolbox, tests source and installed
+workflows, checks the upgrade path using a disposable fixture and
+verifies removal. The three local distributions and their SHA-256
+file appear under \code{output/release} in a versioned folder.
+Each distribution includes a \code{release.json} file with the
+revision and hashes of its contents.
+
+\subsection{Repeat the build}
+With identical source, measured inputs, tools and binaries, compare
+both ZIPs byte for byte. Compare all toolbox payload files, installed
+paths, version, minimum MATLAB release and toolbox identifier. Preserve
+the MATLAB-generated package signature. MATLAB assigns fresh identifiers
+when creating packages and compiling gateways. Requalify newly compiled
+binaries. Keep the tested installer and the matching qualification
+record in \code{artifacts/release} together for verification.
+
+\callout{Review boundary}{The builder keeps existing review files. Archive
+the previous set, logs and qualification record together before
+rebuilding with changed inputs. Neither task publishes a release
+or creates Git tags.}
 \end{document}

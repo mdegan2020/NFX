@@ -10,8 +10,8 @@
   {Scope \enspace Public MATLAB objects, workflows and source-derived API inventory}
 
 \section{Start with an existing file}
-\lead{Use the MATLAB path manager to add the checkout's \code{src}
-directory. The folder immediately below it is \code{+nfx}.}
+\lead{Install the toolbox or add only the library's \code{src} folder.
+Try \code{examples/nfxGettingStarted.m} for a self-contained example.}
 \begin{matlab}
 pathIn = 'capture.ntf';
 [file, ok, status] = nfx.File.read(pathIn);
@@ -61,8 +61,8 @@ disp(builds.reader)
 disp(builds.openjpeg)
 \end{matlab}
 The single-output query returns the product version as a character row
-without loading optional binaries. A suffix such as \code{-dev.1}
-identifies a development build. MATLAB's own \code{version} remains
+without loading optional binaries. A suffix such as \code{-rc.1}
+identifies a release candidate. MATLAB's own \code{version} remains
 available. The second output probes both gateways in MATLAB.
 \begin{tabularx}{\linewidth}{@{}P{1.1in}Y@{}}
 \toprule
